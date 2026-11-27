@@ -1,10 +1,11 @@
 /**
- * XAUUSD AI background scanner — runs 24/5 on the machine that runs Exness MT5 + mt5-bridge.
+ * AUREX background scanner (optional) — runs 24/5 on any always-on machine (PC, VPS, Raspberry Pi). No broker,
+ * no MT5 terminal:
  *
- *   mt5-bridge (read-only)  →  src/ai engine (same code as app & backtester)  →  Firestore  →  Web Push
+ *   Twelve Data / Pyth (read-only)  →  src/ai engine (same code as app & backtester)  →  Firestore  →  Web Push
  *
- * It works without any browser open. It NEVER places, modifies or closes orders: the bridge exposes no such API
- * and this service only reads prices and writes analysis records/notifications.
+ * It works without any browser open. It NEVER places, modifies or closes orders: it only reads prices and writes
+ * analysis records/notifications.
  */
 import { readFileSync, existsSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -14,14 +15,15 @@ import { cert, initializeApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import webpush from 'web-push';
 import { scanStep, shouldNotify, type ScanEvent } from '../src/ai/monitor';
-import { bridgeClient } from './bridge';
+import { marketClient, type ScannerProvider } from './market';
 import { mergeConfig, type AiConfig } from '../src/ai/config';
 import { notificationText, lifecycleText, reportSummary } from '../src/ai/explain';
 import { scriptStrategy, type StrategyDef } from '../src/ai/strategies';
+import { isActive } from '../src/ai/signals';
 import type { SignalRecord } from '../src/ai/types';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const VERSION = '1.0.0';
+const VERSION = '2.0.0';
 
 // ---------------- env ----------------
 function loadEnv(file: string) {
@@ -32,15 +34,15 @@ function loadEnv(file: string) {
   }
 }
 loadEnv(resolve(here, '.env'));
-loadEnv(resolve(here, '../mt5-bridge/.env')); // reuse the bridge token so it is never copied around
 const env = (k: string, d?: string) => {
   const v = process.env[k] ?? d;
   if (v == null || v === '') throw new Error(`Missing ${k} in scanner/.env (see scanner/.env.example)`);
   return v;
 };
 
-const BRIDGE_URL = env('BRIDGE_URL', 'http://127.0.0.1:8765').replace(/\/$/, '');
-const BRIDGE_TOKEN = env('BRIDGE_TOKEN');
+const PROVIDER = (process.env.MARKET_PROVIDER === 'pyth' ? 'pyth' : 'twelvedata') as ScannerProvider;
+const TD_KEY = PROVIDER === 'twelvedata' ? env('TWELVEDATA_API_KEY') : undefined;
+const PYTH_KEY = PROVIDER === 'pyth' ? env('PYTH_API_KEY') : undefined;
 const UID = env('SCANNER_UID');
 const APP_URL = env('APP_URL', 'https://xauusd-trading-terminal.vercel.app');
 const HEALTH_PORT = Number(env('HEALTH_PORT', '8770'));
@@ -56,14 +58,14 @@ const col = (name: string) => userDoc.collection(name);
 
 webpush.setVapidDetails(env('VAPID_SUBJECT', 'mailto:alerts@example.com'), env('VAPID_PUBLIC_KEY'), env('VAPID_PRIVATE_KEY'));
 
-// ---------------- bridge client (read-only endpoints) ----------------
-const { bridge, loadCandles, loadMarket } = bridgeClient(BRIDGE_URL, BRIDGE_TOKEN);
+// ---------------- market data (read-only) ----------------
+const { loadCandles, loadMarket } = marketClient({ provider: PROVIDER, tdKey: TD_KEY, pythKey: PYTH_KEY, assumedSpread: 0.25, entryTf: () => cfg.entryTf });
 
 // ---------------- state ----------------
 let cfg: AiConfig = mergeConfig(null);
 let extra: StrategyDef[] = [];
 let active: SignalRecord[] = [];
-const status: Record<string, unknown> = { version: VERSION, startedAt: Date.now(), online: true, bridge: 'unknown', lastScan: null, lastError: null, lastDecision: null };
+const status: Record<string, unknown> = { version: VERSION, startedAt: Date.now(), online: true, provider: PROVIDER, bridge: 'unknown', lastScan: null, lastError: null, lastDecision: null };
 let lastReportKey = '';
 let lastHeartbeat = 0;
 let busy = false;
@@ -82,8 +84,8 @@ col('indicators').onSnapshot((snap) => {
 }, (e) => log('scripts listener error', e.message));
 
 async function loadActive() {
-  const snap = await col('ai_signals').where('outcome', 'in', ['PENDING_ENTRY', 'OPEN', 'TP1_HIT']).get();
-  active = snap.docs.map((d) => d.data() as SignalRecord).filter((s) => s.status === 'CONFIRMED');
+  const snap = await col('ai_signals').where('outcome', 'in', ['PENDING_ENTRY', 'OPEN', 'TP1_HIT', 'TP2_HIT']).get();
+  active = snap.docs.map((d) => d.data() as SignalRecord).filter(isActive);
   log(`tracking ${active.length} active signal(s)`);
 }
 
@@ -130,7 +132,7 @@ async function notify(e: ScanEvent) {
 col('push_requests').where('status', '==', 'pending').onSnapshot(async (snap) => {
   for (const d of snap.docs) {
     await d.ref.update({ status: 'sending' });
-    const r = await sendToAll({ title: 'XAUUSD Analyst — test', body: 'Background notifications are working. This was sent by your scanner, not the browser.', url: `${APP_URL}/notifications`, tag: `test-${d.id}` });
+    const r = await sendToAll({ title: 'AUREX — test', body: 'Background notifications are working. This was sent by your scanner, not the browser.', url: `${APP_URL}/notifications`, tag: `test-${d.id}` });
     await d.ref.update(clean({ status: 'done', results: r.results, devices: r.devices, doneAt: Math.floor(Date.now() / 1000) }));
   }
 }, (e) => log('push request listener error', e.message));
@@ -147,11 +149,10 @@ async function scan() {
   if (busy) return;
   busy = true;
   try {
-    const health = await bridge<{ terminal_connected: boolean; server?: string; symbol: string }>('/health', 5000);
-    if (!health.terminal_connected) { await heartbeat({ bridge: 'terminal disconnected', live: false }); return; }
-    const { market, tickAge } = await loadMarket();
-    const now = market.updatedAt;
     const set = await loadCandles();
+    const { market, ageSec: tickAge, open } = await loadMarket(set);
+    if (!open) { await heartbeat({ bridge: 'market closed', live: false, fresh: false }); return; }
+    const now = market.updatedAt;
     const r = scanStep(set, market, cfg, active, { asOf: now, extraStrategies: extra });
     // persist signal changes
     const batch = db.batch();
@@ -166,14 +167,14 @@ async function scan() {
       if (r.report.status === 'CONFIRMED') batch.set(col('ai_reports').doc(r.report.id), clean({ ...r.report, summary: reportSummary(r.report) }));
     }
     await batch.commit();
-    active = active.map((s) => r.changed.find((c) => c.id === s.id) ?? s).filter((s) => s.status === 'CONFIRMED' && ['PENDING_ENTRY', 'OPEN', 'TP1_HIT'].includes(s.outcome));
+    active = active.map((s) => r.changed.find((c) => c.id === s.id) ?? s).filter(isActive);
     if (r.created) active.push(r.created);
     for (const e of r.events) await notify(e);
-    await heartbeat({ bridge: 'connected', live: market.live, server: market.server, lastScan: now, lastDecision: r.report.decision, lastStatus: r.report.status, lastBarTime: r.report.barTime, lastError: null, activeSignals: active.length, tickAgeSec: tickAge });
+    await heartbeat({ bridge: `${PROVIDER} ok`, live: false, fresh: market.fresh, server: PROVIDER, lastScan: now, lastDecision: r.report.decision, lastStatus: r.report.status, lastBarTime: r.report.barTime, lastError: null, activeSignals: active.length, tickAgeSec: tickAge });
     if (r.created) log(`CONFIRMED ${r.created.side} ${r.created.strategyName} score ${r.created.score.total}`);
   } catch (e: any) {
     log('scan error:', e.message);
-    await heartbeat({ bridge: /bridge/.test(e.message) || e.name === 'TimeoutError' || e.cause ? 'unreachable' : status.bridge, lastError: String(e.message).slice(0, 300), live: false }).catch(() => {});
+    await heartbeat({ bridge: `${PROVIDER} error`, lastError: String(e.message).slice(0, 300), live: false, fresh: false }).catch(() => {});
   } finally {
     busy = false;
   }
@@ -187,17 +188,17 @@ createServer((req, res) => {
 
 async function main() {
   if (process.argv.includes('--test-push')) {
-    const r = await sendToAll({ title: 'XAUUSD Analyst — test', body: 'Test from the scanner command line.', url: `${APP_URL}/notifications`, tag: 'cli-test' });
+    const r = await sendToAll({ title: 'AUREX — test', body: 'Test from the scanner command line.', url: `${APP_URL}/notifications`, tag: 'cli-test' });
     log('test push', JSON.stringify(r));
     process.exit(0);
   }
-  log(`XAUUSD AI scanner ${VERSION} — bridge ${BRIDGE_URL}, user ${UID.slice(0, 6)}…, health http://127.0.0.1:${HEALTH_PORT}/health`);
+  log(`AUREX scanner ${VERSION} — provider ${PROVIDER}, user ${UID.slice(0, 6)}…, health http://127.0.0.1:${HEALTH_PORT}/health`);
   log('Analysis only: this service never places, modifies or closes trades.');
   await loadActive();
   await heartbeat({ force: true, online: true });
   await scan();
-  const loop = async () => { await scan(); setTimeout(loop, Math.max(10, cfg.scanIntervalSec) * 1000); };
-  setTimeout(loop, Math.max(10, cfg.scanIntervalSec) * 1000);
+  const loop = async () => { await scan(); setTimeout(loop, Math.max(60, cfg.scanIntervalSec) * 1000); };
+  setTimeout(loop, Math.max(60, cfg.scanIntervalSec) * 1000);
 }
 process.on('SIGINT', async () => { await heartbeat({ force: true, online: false }).catch(() => {}); process.exit(0); });
 main().catch((e) => { console.error(e); process.exit(1); });

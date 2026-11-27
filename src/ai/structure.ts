@@ -4,7 +4,7 @@
  */
 import type { Bar } from '../market/types';
 import { atr } from '../indicators/ta';
-import type { AnalysisTf, Bias, Level, LiquidityPool, StructureEvent, Sweep, Swing, TfStructure } from './types';
+import type { AnalysisTf, Bias, EqualLevel, Level, LiquidityPool, StructureEvent, Sweep, Swing, TfStructure } from './types';
 
 export function findSwings(bars: Bar[], lookback: number): Swing[] {
   const out: Swing[] = [];
@@ -102,19 +102,45 @@ export function liquidityPools(bars: Bar[], swings: Swing[], atrNow: number): Li
   return pools;
 }
 
+/**
+ * Equal highs / equal lows: two confirmed swings of the same kind within 0.1 ATR of each other (adjacent pairs in
+ * time order). `taken` = a later candle traded beyond the level. Untaken ones are the resting liquidity pools.
+ */
+export function equalLevels(bars: Bar[], swings: Swing[], atrNow: number, lookback: number): EqualLevel[] {
+  const tol = Math.max(atrNow * 0.1, 1e-9);
+  const out: EqualLevel[] = [];
+  for (const kind of ['high', 'low'] as const) {
+    const ss = swings.filter((s) => s.kind === kind);
+    for (let b = 1; b < ss.length; b++) {
+      for (let a = b - 1; a >= Math.max(0, b - 4); a--) {
+        if (Math.abs(ss[a].price - ss[b].price) > tol) continue;
+        const price = kind === 'high' ? Math.max(ss[a].price, ss[b].price) : Math.min(ss[a].price, ss[b].price);
+        let taken = false;
+        for (let k = ss[b].index + lookback + 1; k < bars.length; k++) if (kind === 'high' ? bars[k].high > price : bars[k].low < price) { taken = true; break; }
+        out.push({ kind: kind === 'high' ? 'EQH' : 'EQL', price, firstTime: ss[a].time, lastTime: ss[b].time, lastIndex: ss[b].index, taken });
+        break;
+      }
+    }
+  }
+  return out.sort((x, y) => x.lastIndex - y.lastIndex);
+}
+
 /** A wick beyond a confirmed swing that closes back inside = liquidity sweep. */
-export function findSweeps(bars: Bar[], swings: Swing[], lookback: number, recent = 30): Sweep[] {
+export function findSweeps(bars: Bar[], swings: Swing[], lookback: number, recent = 30, atrNow = 0): Sweep[] {
   const out: Sweep[] = [];
   const start = Math.max(0, bars.length - recent);
   for (let k = start; k < bars.length; k++) {
     const known = swings.filter((s) => s.index + lookback <= k && s.index < k);
     const hi = known.filter((s) => s.kind === 'high').slice(-3);
     const lo = known.filter((s) => s.kind === 'low').slice(-3);
+    const tol = Math.max(atrNow * 0.1, 1e-9);
+    // the swept level counts as a liquidity pool when another known swing of the same kind sits within 0.1 ATR
+    const isPool = (s: Swing) => atrNow > 0 && known.some((o) => o !== s && o.kind === s.kind && Math.abs(o.price - s.price) <= tol);
     for (const s of hi) {
-      if (bars[k].high > s.price && bars[k].close < s.price) { out.push({ time: bars[k].time, index: k, side: 'buy', level: s.price, extreme: bars[k].high }); break; }
+      if (bars[k].high > s.price && bars[k].close < s.price) { out.push({ time: bars[k].time, index: k, side: 'buy', level: s.price, extreme: bars[k].high, pool: isPool(s) }); break; }
     }
     for (const s of lo) {
-      if (bars[k].low < s.price && bars[k].close > s.price) { out.push({ time: bars[k].time, index: k, side: 'sell', level: s.price, extreme: bars[k].low }); break; }
+      if (bars[k].low < s.price && bars[k].close > s.price) { out.push({ time: bars[k].time, index: k, side: 'sell', level: s.price, extreme: bars[k].low, pool: isPool(s) }); break; }
     }
   }
   return out;
@@ -139,7 +165,7 @@ export function analyzeStructure(tf: AnalysisTf, bars: Bar[], lookback: number, 
     events,
     levels: last ? srLevels(swings, last.close, atrNow) : [],
     pools: liquidityPools(bars, swings, atrNow),
-    sweeps: findSweeps(bars, swings, lookback),
+    sweeps: findSweeps(bars, swings, lookback, 30, atrNow),
     lastClose: last?.close ?? NaN,
     lastTime: last?.time ?? 0,
   };

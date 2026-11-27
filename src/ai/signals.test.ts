@@ -20,7 +20,7 @@ function sig(side: 'BUY' | 'SELL', over: Partial<SignalRecord['plan']> = {}): Si
       sl: buy ? 4076 : 4096, slMethod: '', tp1: buy ? 4094 : 4078, tp2: buy ? 4100 : 4072, tpMethod: '', risk: 6, rr1: 2, rr2: 3, blockingLevel: null, invalidation: '', calc: [], ...over,
     },
     score: { trend: 16, structure: 15, indicators: 14, liquidity: 12, risk: 18, total: 75 },
-    market: { source: 'mt5', live: true, bid: 4081, ask: 4081.2, spread: 0.2, digits: 2, updatedAt: T0 },
+    market: { source: 'twelvedata', fresh: true, bid: 4081, ask: 4081.2, spread: 0.2, digits: 2, updatedAt: T0 },
     reasonsFor: [], reasonsAgainst: [], biases: {}, reportId: 'r', candles: [],
   };
 }

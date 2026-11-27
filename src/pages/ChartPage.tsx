@@ -1,3 +1,4 @@
+import { providerLabel } from '../market/providers/labels';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   BarChart3, CandlestickChart, Camera, ChevronDown, Columns2, FlaskConical, LayoutGrid, LineChart, Maximize, Minimize, PencilRuler, Rewind, Rows2, Save, Square, AreaChart, Trash2, Plus,
@@ -7,6 +8,7 @@ import { DrawingProps, DrawingToolbar, HiddenDrawingsNotice } from '../chart/Dra
 import { AddIndicatorDialog, EditIndicatorDialog } from '../chart/IndicatorDialogs';
 import { PositionDialog } from '../chart/PositionDialog';
 import { MobileChartBar } from '../chart/MobileChartBar';
+import { AiLayersMenu } from '../chart/AiLayersMenu';
 import { useAiOverlay } from '../ai/ui/overlayStore';
 import { runLocalAnalysis, useAiConfig } from '../ai/client';
 import { Sparkles } from 'lucide-react';
@@ -34,8 +36,12 @@ const LAYOUTS: { id: LayoutMode; icon: any; n: number; label: string }[] = [
 ];
 
 export default function ChartPage() {
-  const s = useSettings();
-  const { layout, charts, activeChart, set, updateChart, customTimeframes } = s;
+  const layout = useSettings((x) => x.layout);
+  const charts = useSettings((x) => x.charts);
+  const activeChart = useSettings((x) => x.activeChart);
+  const set = useSettings((x) => x.set);
+  const updateChart = useSettings((x) => x.updateChart);
+  const customTimeframes = useSettings((x) => x.customTimeframes);
   const source = useFeed((x) => x.source);
   const cfg = charts[activeChart] ?? charts[0];
   const [indOpen, setIndOpen] = useState(false);
@@ -99,79 +105,105 @@ export default function ChartPage() {
   const allTfs = [...TIMEFRAMES, ...customTimeframes.map(customTimeframe)];
   const currentType = CHART_TYPES.find((t) => t.id === cfg.chartType)!;
 
+  const tfLabel = (id: string) => allTfs.find((t) => t.id === id)?.label ?? id;
+  const moreActive = !FAVORITE_TFS.includes(cfg.tf);
+  const sep = <div className="mx-1 h-5 w-px shrink-0 bg-white/[0.08]" />;
+
   return (
-    <div ref={areaRef} className={`flex h-full flex-col bg-ink-950 ${fullscreen ? 'fixed inset-0 z-50' : ''}`}>
+    <div ref={areaRef} className={`flex h-full min-w-0 flex-col overflow-hidden bg-ink-950 ${fullscreen ? 'fixed inset-0 z-50 pb-safe pl-safe pr-safe pt-safe' : ''}`}>
       {/* Top toolbar */}
-      <div className="flex h-12 shrink-0 items-center gap-1 overflow-x-auto border-b border-white/[0.06] bg-ink-900 px-2 [scrollbar-width:none] md:h-10">
-        <div className="mr-1 flex shrink-0 items-center gap-2 pl-1 pr-1 md:pl-0 md:pr-2">
-          <span className="text-sm font-semibold text-gold-300">{source === 'twelvedata' ? 'XAU/USD' : 'XAUUSD'}</span>
-          <span className="hidden text-[11px] text-ink-400 lg:inline">{source === 'mt5' ? 'Exness MT5' : source === 'twelvedata' ? 'Twelve Data (not Exness)' : 'no feed'}</span>
+      <div className="flex h-12 shrink-0 items-center gap-1 border-b border-white/[0.06] bg-ink-900 px-1.5 md:h-11 md:px-2">
+        <div className="mr-1 hidden shrink-0 items-center gap-2 pr-1 md:flex">
+          <span className="font-display text-sm font-semibold tracking-wide text-gold-300">XAU/USD</span>
+          <span className="hidden text-[11px] text-ink-400 2xl:inline">{providerLabel(source)} · spot</span>
         </div>
-        <div className="flex shrink-0 items-center">
+        {/* Timeframes: M1–D1 always visible, the rest in an overflow menu */}
+        <div className="flex min-w-0 flex-1 items-center gap-0.5 rounded-lg md:flex-none md:bg-white/[0.03] md:p-0.5" role="group" aria-label="Timeframe">
           {FAVORITE_TFS.map((id) => (
-            <button key={id} className={`chip h-9 min-w-[38px] text-[13px] font-medium md:h-auto md:min-w-0 md:text-xs ${cfg.tf === id ? 'on' : ''}`} onClick={() => updateChart(activeChart, { tf: id })}>{TIMEFRAMES.find((t) => t.id === id)!.label}</button>
+            <button
+              key={id}
+              aria-pressed={cfg.tf === id}
+              className={`h-10 min-w-[40px] flex-1 rounded-md px-1 font-mono text-[13px] font-medium transition-colors md:h-8 md:min-w-[34px] md:flex-none md:px-1.5 md:text-xs ${cfg.tf === id ? 'bg-gold-400/15 text-gold-300 shadow-[inset_0_0_0_1px_rgb(var(--gold-400)/0.35)]' : 'text-ink-300 hover:bg-white/[0.05] hover:text-ink-100'}`}
+              onClick={() => updateChart(activeChart, { tf: id })}
+            >{id}</button>
           ))}
-          <div className="relative">
-            <button className={`chip flex h-9 min-w-[38px] items-center justify-center text-[13px] md:h-auto md:min-w-0 md:text-xs ${!FAVORITE_TFS.includes(cfg.tf) ? 'on' : ''}`} onClick={() => setTfMenu(!tfMenu)} aria-label="More timeframes">
-              {!FAVORITE_TFS.includes(cfg.tf) ? allTfs.find((t) => t.id === cfg.tf)?.label : ''}<ChevronDown size={15} />
+          <div className="relative shrink-0">
+            <button
+              className={`flex h-10 min-w-[40px] items-center justify-center gap-0.5 rounded-md px-1 font-mono text-[13px] transition-colors md:h-8 md:min-w-[30px] md:text-xs ${moreActive ? 'bg-gold-400/15 text-gold-300' : 'text-ink-300 hover:bg-white/[0.05]'}`}
+              onClick={() => setTfMenu(!tfMenu)} aria-label="More timeframes" aria-expanded={tfMenu}
+            >
+              {moreActive ? tfLabel(cfg.tf) : ''}<ChevronDown size={15} />
             </button>
             {tfMenu && (
-              <div className="animate-in fixed inset-x-3 top-[calc(var(--safe-top)+92px)] z-50 rounded-2xl border border-white/10 bg-ink-850/95 p-3 shadow-2xl backdrop-blur-xl md:inset-x-auto md:top-auto md:mt-1 md:w-60 md:p-2" onMouseLeave={() => setTfMenu(false)}>
-                <div className="grid grid-cols-4 gap-1.5 md:gap-1">
-                  {allTfs.map((t) => (
-                    <button key={t.id} className={`chip h-10 text-sm md:h-auto md:text-xs ${cfg.tf === t.id ? 'on' : ''}`} onClick={() => { updateChart(activeChart, { tf: t.id }); setTfMenu(false); }}>{t.label}</button>
-                  ))}
+              <>
+                <div className="fixed inset-0 z-40" onClick={() => setTfMenu(false)} />
+                <div className="animate-in fixed inset-x-3 top-[calc(var(--safe-top)+100px)] z-50 rounded-2xl border border-white/10 bg-ink-850/95 p-3 shadow-pop backdrop-blur-xl md:inset-x-auto md:top-auto md:mt-1 md:w-64 md:p-2">
+                  <div className="eyebrow mb-1.5 px-0.5">Timeframe</div>
+                  <div className="grid grid-cols-4 gap-1.5 md:gap-1">
+                    {allTfs.map((t) => (
+                      <button key={t.id} className={`chip h-10 font-mono text-sm md:h-8 md:text-xs ${cfg.tf === t.id ? 'on' : ''}`} onClick={() => { updateChart(activeChart, { tf: t.id }); setTfMenu(false); }}>{t.label}</button>
+                    ))}
+                  </div>
+                  <div className="mt-2 flex gap-1 border-t border-white/[0.06] pt-2">
+                    <input className="input py-1 text-xs" inputMode="numeric" placeholder="Custom minutes e.g. 45" value={customMin} onChange={(e) => setCustomMin(e.target.value.replace(/\D/g, ''))} />
+                    <button className="btn h-10 px-3 md:h-9" aria-label="Add custom timeframe" onClick={() => {
+                      const m = Number(customMin);
+                      if (m >= 2 && m <= 10080 && !customTimeframes.includes(m)) set({ customTimeframes: [...customTimeframes, m].sort((a, b) => a - b) });
+                      if (m >= 2) updateChart(activeChart, { tf: `C${m}` });
+                      setCustomMin(''); setTfMenu(false);
+                    }}><Plus size={14} /></button>
+                  </div>
+                  {customTimeframes.length > 0 && <button className="mt-1 text-[11px] text-ink-400 hover:text-down" onClick={() => set({ customTimeframes: [] })}>Clear custom timeframes</button>}
+                  <p className="mt-1 text-[10px] text-ink-400">* custom = aggregated from real lower-timeframe candles</p>
                 </div>
-                <div className="mt-2 flex gap-1 border-t border-ink-700 pt-2">
-                  <input className="input py-1 text-xs" placeholder="Custom minutes e.g. 45" value={customMin} onChange={(e) => setCustomMin(e.target.value.replace(/\D/g, ''))} />
-                  <button className="btn px-2" onClick={() => {
-                    const m = Number(customMin);
-                    if (m >= 2 && m <= 10080 && !customTimeframes.includes(m)) set({ customTimeframes: [...customTimeframes, m].sort((a, b) => a - b) });
-                    if (m >= 2) updateChart(activeChart, { tf: `C${m}` });
-                    setCustomMin(''); setTfMenu(false);
-                  }}><Plus size={14} /></button>
-                </div>
-                {customTimeframes.length > 0 && <button className="mt-1 text-[11px] text-ink-400 hover:text-down" onClick={() => set({ customTimeframes: [] })}>Clear custom timeframes</button>}
-                <p className="mt-1 text-[10px] text-ink-400">* custom = aggregated from real lower-timeframe candles</p>
-              </div>
+              </>
             )}
           </div>
         </div>
-        <div className="hidden shrink-0 items-center gap-1 md:flex">
-        <div className="mx-1 h-5 w-px bg-ink-700" />
-        <div className="relative shrink-0">
-          <button className="btn-icon" title={`Chart type: ${currentType.label}`} onClick={() => setTypeMenu(!typeMenu)}><currentType.icon size={16} /></button>
-          {typeMenu && (
-            <div className="animate-in fixed inset-x-3 top-[calc(var(--safe-top)+92px)] z-50 rounded-2xl border border-white/10 bg-ink-850/95 p-1.5 shadow-2xl backdrop-blur-xl md:inset-x-auto md:top-auto md:mt-1 md:w-44" onMouseLeave={() => setTypeMenu(false)}>
-              {CHART_TYPES.map((t) => (
-                <button key={t.id} className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-xs hover:bg-ink-700 ${cfg.chartType === t.id ? 'text-gold-300' : ''}`} onClick={() => { updateChart(activeChart, { chartType: t.id }); setTypeMenu(false); }}><t.icon size={14} />{t.label}</button>
-              ))}
-            </div>
-          )}
+        <div className="hidden shrink-0 items-center gap-0.5 md:flex">
+          {sep}
+          <div className="relative shrink-0">
+            <button className={`btn-icon ${typeMenu ? 'on' : ''}`} title={`Chart type: ${currentType.label}`} aria-expanded={typeMenu} onClick={() => setTypeMenu(!typeMenu)}><currentType.icon size={16} /></button>
+            {typeMenu && (
+              <>
+                <div className="fixed inset-0 z-40" onClick={() => setTypeMenu(false)} />
+                <div className="animate-in fixed z-50 mt-1 w-44 rounded-xl border border-white/10 bg-ink-850/95 p-1.5 shadow-pop backdrop-blur-xl">
+                  {CHART_TYPES.map((t) => (
+                    <button key={t.id} className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs hover:bg-white/[0.05] ${cfg.chartType === t.id ? 'text-gold-300' : 'text-ink-200'}`} onClick={() => { updateChart(activeChart, { chartType: t.id }); setTypeMenu(false); }}><t.icon size={14} />{t.label}</button>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+          <button className="btn h-8 shrink-0 border-transparent bg-transparent px-2 text-xs" onClick={() => setIndOpen(true)}><FlaskConical size={14} /> <span className="hidden xl:inline">Indicators</span></button>
+          <button className={`btn h-8 shrink-0 px-2 text-xs ${aiVisible ? 'border-gold-500/40 bg-gold-500/15 text-gold-300' : 'border-transparent bg-transparent'}`} onClick={toggleAi} title="AI analysis overlay" aria-pressed={aiVisible}><Sparkles size={14} className={aiBusy ? 'animate-pulse' : ''} /> AI</button>
+          <AiLayersMenu />
+          <button className="btn-icon shrink-0" title="Bar replay" onClick={() => apis.current[activeChart]?.startReplay()}><Rewind size={16} /></button>
+          {sep}
+          <div className="hidden items-center gap-0.5 xl:flex">
+            {LAYOUTS.map((l) => (
+              <button key={l.id} className={`btn-icon shrink-0 ${layout === l.id ? 'on' : ''}`} title={l.label} onClick={() => set({ layout: l.id, activeChart: Math.min(activeChart, l.n - 1) })}><l.icon size={15} /></button>
+            ))}
+          </div>
+          <button className="btn-icon shrink-0" title="Saved layouts" onClick={() => setLayoutsOpen(true)}><Save size={15} /></button>
+          <button className="btn-icon shrink-0" title="Screenshot" onClick={screenshot}><Camera size={15} /></button>
+          <button className="btn-icon shrink-0" title={fullscreen ? 'Exit full screen' : 'Full screen'} onClick={toggleFull}>{fullscreen ? <Minimize size={15} /> : <Maximize size={15} />}</button>
         </div>
-        <button className="btn shrink-0 border-transparent bg-transparent px-2 text-xs" onClick={() => setIndOpen(true)}><FlaskConical size={14} /> Indicators</button>
-        <button className={`btn shrink-0 px-2 text-xs ${aiVisible ? 'border-gold-500/40 bg-gold-500/15 text-gold-300' : 'border-transparent bg-transparent'}`} onClick={toggleAi} title="AI analysis overlay"><Sparkles size={14} className={aiBusy ? 'animate-pulse' : ''} /> AI</button>
-        <button className="btn-icon shrink-0" title="Bar replay" onClick={() => apis.current[activeChart]?.startReplay()}><Rewind size={16} /></button>
-        <div className="mx-1 h-5 w-px bg-ink-700" />
-        {LAYOUTS.map((l) => (
-          <button key={l.id} className={`btn-icon shrink-0 ${layout === l.id ? 'on' : ''}`} title={l.label} onClick={() => set({ layout: l.id, activeChart: Math.min(activeChart, l.n - 1) })}><l.icon size={15} /></button>
-        ))}
-        <button className="btn-icon shrink-0" title="Saved layouts" onClick={() => setLayoutsOpen(true)}><Save size={15} /></button>
-        <button className="btn-icon shrink-0" title="Screenshot" onClick={screenshot}><Camera size={15} /></button>
-        <button className="btn-icon shrink-0" title="Full screen" onClick={toggleFull}>{fullscreen ? <Minimize size={15} /> : <Maximize size={15} />}</button>
-        </div>
-        <div className="ml-auto hidden shrink-0 items-center gap-3 pl-3 md:flex">
+        <div className="ml-auto hidden min-w-0 items-center justify-end gap-3 overflow-hidden whitespace-nowrap pl-3 lg:flex">
           <PriceTicker />
         </div>
       </div>
-      <div className="flex h-9 shrink-0 items-center justify-between border-b border-white/[0.06] bg-ink-900 px-3 md:hidden">
-        <PriceTicker />
-        <FeedBadge compact />
+      <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-white/[0.06] bg-ink-900 px-3 md:hidden">
+        <span className="flex min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap">
+          <span className="shrink-0 font-display text-[13px] font-semibold text-gold-300">XAU/USD</span>
+          <PriceTicker />
+        </span>
+        <span className="shrink-0"><FeedBadge compact /></span>
       </div>
 
-      <div className="flex min-h-0 flex-1">
+      <div className="flex min-h-0 min-w-0 flex-1">
         {showTools && <div className="hidden md:flex"><DrawingToolbar /></div>}
-        <div className={`relative grid min-h-0 flex-1 gap-px bg-ink-700 ${gridClass}`}>
+        <div className={`relative grid min-h-0 min-w-0 flex-1 gap-px bg-white/[0.06] ${gridClass}`}>
           {Array.from({ length: n }, (_, i) => (
             <div key={i} className="relative min-h-0 min-w-0 bg-ink-950">
               <ChartPane index={i} active={i === activeChart} onActivate={() => i !== activeChart && set({ activeChart: i })} onEditIndicator={(chart, uid) => setEditInd({ chart, uid })} registerApi={register(i)} />
@@ -192,6 +224,9 @@ export default function ChartPage() {
           onLayouts={() => setLayoutsOpen(true)}
           onAi={toggleAi}
           aiActive={aiVisible}
+          aiBusy={aiBusy}
+          fullscreen={fullscreen}
+          onFullscreen={toggleFull}
         />
       ) : <StatusBar />}
 
@@ -208,6 +243,11 @@ function LayoutsDialog({ open, onClose }: { open: boolean; onClose: () => void }
   const [name, setName] = useState('');
   return (
     <Modal open={open} onClose={onClose} title="Chart layouts">
+      <div className="mb-4 hidden grid-cols-4 gap-2 md:grid">
+        {LAYOUTS.map((l) => (
+          <button key={l.id} className={`flex h-14 flex-col items-center justify-center gap-1 rounded-xl text-[11px] ${layout === l.id ? 'bg-gold-500/15 text-gold-300 ring-1 ring-gold-500/40' : 'bg-white/[0.04] text-ink-200 hover:bg-white/[0.07]'}`} onClick={() => set({ layout: l.id, activeChart: Math.min(useSettings.getState().activeChart, l.n - 1) })}><l.icon size={16} />{l.label}</button>
+        ))}
+      </div>
       <div className="flex gap-2">
         <input className="input" placeholder="Layout name (e.g. Scalping M1/M5)" value={name} onChange={(e) => setName(e.target.value)} />
         <button className="btn-gold" disabled={!name.trim()} onClick={() => { set({ savedLayouts: [...savedLayouts, { id: newId(), name: name.trim(), layout, charts }] }); setName(''); }}>Save current</button>

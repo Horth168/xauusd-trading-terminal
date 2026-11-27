@@ -37,7 +37,7 @@ export async function enablePush(): Promise<PushSubscription> {
   const sup = pushSupport();
   if (!sup.ok) throw new Error(sup.reason);
   const perm = await Notification.requestPermission();
-  if (perm !== 'granted') throw new Error('Notification permission was not granted. Enable it in iPhone Settings → Notifications → XAU Terminal.');
+  if (perm !== 'granted') throw new Error('Notification permission was not granted. Enable it in iPhone Settings → Notifications → AUREX.');
   const reg = await navigator.serviceWorker.ready;
   let sub = await reg.pushManager.getSubscription();
   if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(VAPID_PUBLIC_KEY) });

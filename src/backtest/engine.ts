@@ -3,7 +3,8 @@
  *
  * Execution model (documented in the UI):
  * - Signals are evaluated on bar CLOSE using causal indicators; orders fill at the NEXT bar's open.
- * - Chart prices are BID (as in MT5). Longs buy at ask (= bid + spread) and exit at bid.
+ * - Candle prices are treated as BID. Spot XAU/USD feeds have no bid/ask, so the spread is a constant user input:
+ *   longs buy at ask (= bid + spread) and exit at bid.
  *   Shorts sell at bid and buy back at ask, so a short's SL/TP trigger on ask = bid + spread.
  * - Slippage is applied against you on every market fill and stop fill. TP (limit) fills at its level.
  * - Gaps: if a bar opens beyond SL/TP, the order fills at the open price.
@@ -45,7 +46,7 @@ export const DEFAULT_CONFIG: BacktestConfig = {
   contractSize: 100,
   lotStep: 0.01,
   minLot: 0.01,
-  spread: 0.2,
+  spread: 0.25, // user input: spot XAU/USD feeds carry no bid/ask, so the spread is never read from data
   commissionPerLot: 0,
   slippage: 0.05,
   leverage: 200,

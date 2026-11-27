@@ -1,72 +1,133 @@
 import { useMemo, useState } from 'react';
-import { ArrowDownCircle, ArrowUpCircle, Plus, Trash2 } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { ArrowDownCircle, ArrowUpCircle, Pencil, Plus, Trash2, Wallet } from 'lucide-react';
 import { Empty, Field, Modal, PageHeader, Segmented, Stat } from '../components/ui';
 import { removeDoc, saveDoc, useCollection } from '../lib/db';
 import { useSettings } from '../store/settings';
-import { cashSummary, summarize, toUsd, type CashFlow, type JournalTrade } from '../journal/stats';
-import { fmtDate, fromLocalInput, toLocalInput } from '../lib/time';
+import { accountOverview, BALANCE_ID, cashSummary, monthlyCashflows, splitCashflows, toUsd, type AccountBalance, type CashFlow, type JournalTrade } from '../journal/stats';
+import { dayKey, fmtDate, fmtDateTime, fromLocalInput, toLocalInput } from '../lib/time';
 import { khr, pnlClass, signedUsd, usd } from '../lib/format';
 
 const METHODS = ['Bank transfer', 'ABA Bank', 'ACLEDA', 'Wing', 'Card', 'USDT (crypto)', 'Bitcoin', 'Skrill', 'Neteller', 'Perfect Money', 'Other'];
 
+const monthLabel = (ym: string) => new Date(`${ym}-01T00:00:00Z`).toLocaleString('en-GB', { month: 'short', year: 'numeric', timeZone: 'UTC' });
+
 export default function CashflowPage() {
   const tz = useSettings((s) => s.timezone);
   const khrPerUsd = useSettings((s) => s.khrPerUsd);
-  const flows = useCollection<CashFlow>('cashflows');
+  const items = useCollection<CashFlow | AccountBalance>('cashflows');
   const trades = useCollection<JournalTrade>('trades');
   const [editing, setEditing] = useState<Partial<CashFlow> | null>(null);
+  const [editingBalance, setEditingBalance] = useState(false);
   const [filter, setFilter] = useState<'all' | 'deposit' | 'withdrawal'>('all');
   const [showKhr, setShowKhr] = useState(false);
 
-  const cash = useMemo(() => cashSummary(flows.items), [flows.items]);
-  const tradingPnl = useMemo(() => summarize(trades.items, tz).netPnl, [trades.items, tz]);
-  const equity = cash.netContribution + tradingPnl;
-  const list = flows.items.filter((f) => filter === 'all' || f.type === filter).sort((a, b) => b.date - a.date);
+  const { flows, balance } = useMemo(() => splitCashflows(items.items), [items.items]);
+  const cash = useMemo(() => cashSummary(flows), [flows]);
+  const overview = useMemo(() => accountOverview(trades.items, items.items, tz), [trades.items, items.items, tz]);
+  const monthly = useMemo(() => monthlyCashflows(flows, tz), [flows, tz]);
+  const list = flows.filter((f) => filter === 'all' || f.type === filter).sort((a, b) => b.date - a.date);
   const fx = (v: number) => (showKhr ? khr(v * khrPerUsd) : usd(v));
+  const fxSigned = (v: number) => (showKhr ? `${v > 0 ? '+' : ''}${khr(v * khrPerUsd)}` : signedUsd(v));
 
   return (
     <div className="mx-auto max-w-6xl">
       <PageHeader title="Deposits & Withdrawals" subtitle="Money moving in and out of your account — never counted as trading profit or loss"
         actions={<>
           <Segmented value={showKhr ? 'KHR' : 'USD'} onChange={(v) => setShowKhr(v === 'KHR')} options={[{ value: 'USD', label: 'USD' }, { value: 'KHR', label: 'KHR' }]} />
-          <button className="btn" onClick={() => setEditing({ type: 'withdrawal' })}><ArrowUpCircle size={14} /> Withdrawal</button>
-          <button className="btn-gold" onClick={() => setEditing({ type: 'deposit' })}><ArrowDownCircle size={14} /> Deposit</button>
+          <button className="btn h-10 sm:h-9" onClick={() => setEditing({ type: 'withdrawal' })}><ArrowUpCircle size={14} /> Withdrawal</button>
+          <button className="btn-gold h-10 sm:h-9" onClick={() => setEditing({ type: 'deposit' })}><ArrowDownCircle size={14} /> Deposit</button>
         </>} />
 
-      <div className="grid grid-cols-2 gap-2 md:grid-cols-3 lg:grid-cols-6">
-        <Stat label="Total deposited" value={fx(cash.totalDeposited)} tone="up" />
-        <Stat label="Total withdrawn" value={fx(cash.totalWithdrawn)} tone="down" />
-        <Stat label="Net cash contribution" value={fx(cash.netContribution)} sub="deposits − withdrawals" />
-        <Stat label="Net trading P&L" value={showKhr ? khr(tradingPnl * khrPerUsd) : signedUsd(tradingPnl)} tone={tradingPnl >= 0 ? 'up' : 'down'} sub="from journal" />
-        <Stat label="Est. account equity" value={fx(equity)} tone="gold" sub="contribution + trading P&L" />
-        <Stat label="Return on capital" value={cash.netContribution > 0 ? `${((tradingPnl / cash.netContribution) * 100).toFixed(1)}%` : '—'} sub="trading P&L ÷ net contribution" />
+      <h2 className="eyebrow mb-2">Cash movements</h2>
+      <div className="grid grid-cols-2 gap-2 md:grid-cols-3">
+        <Stat label="Total deposits" value={fx(cash.totalDeposited)} tone="up" sub={`${flows.filter((f) => f.type === 'deposit').length} transactions`} />
+        <Stat label="Total withdrawals" value={fx(cash.totalWithdrawn)} tone="down" sub={`${flows.filter((f) => f.type === 'withdrawal').length} transactions`} />
+        <Stat label="Net cashflow" value={fxSigned(cash.netContribution)} sub="deposits − withdrawals" />
       </div>
-      <p className="mt-2 text-[11px] text-ink-400">KHR amounts are converted at the rate saved with each transaction; KHR display uses your current rate ({khrPerUsd.toLocaleString()} ៛/$, change in Settings). The equity estimate excludes open positions and broker adjustments not recorded here.</p>
 
-      <div className="card mt-4 overflow-hidden">
-        <div className="flex items-center justify-between p-3">
-          <h3 className="text-sm font-semibold text-ink-100">History</h3>
-          <Segmented value={filter} onChange={setFilter} options={[{ value: 'all', label: 'All' }, { value: 'deposit', label: 'Deposits' }, { value: 'withdrawal', label: 'Withdrawals' }]} />
-        </div>
-        {!list.length ? <div className="p-4"><Empty>No transactions yet.</Empty></div> : (
-          <div className="overflow-x-auto">
-            <table className="table-x text-xs">
-              <thead><tr><th>Date</th><th>Type</th><th>Amount</th><th>USD value</th><th>Method</th><th>Reference</th><th>Notes</th><th /></tr></thead>
-              <tbody>{list.map((f) => (
-                <tr key={f.id} className="cursor-pointer" onClick={() => setEditing(f)}>
-                  <td>{fmtDate(f.date, tz)}</td>
-                  <td className={f.type === 'deposit' ? 'text-up' : 'text-down'}>{f.type === 'deposit' ? 'Deposit' : 'Withdrawal'}</td>
-                  <td className="font-mono">{f.currency === 'KHR' ? khr(f.amount) : usd(f.amount)}</td>
-                  <td className={`font-mono ${pnlClass(f.type === 'deposit' ? 1 : -1)}`}>{f.type === 'deposit' ? '+' : '−'}{usd(f.amountUsd)}</td>
-                  <td>{f.method}</td><td className="font-mono text-ink-400">{f.reference}</td><td className="max-w-[220px] truncate text-ink-400">{f.notes}</td>
-                  <td>{f.source === 'mt5' && <span className="rounded bg-ink-700 px-1 text-[9px]">MT5</span>}</td>
-                </tr>
-              ))}</tbody>
-            </table>
+      <h2 className="eyebrow mb-2 mt-5">Account</h2>
+      <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+        <Stat label="Realized trading P&L" value={fxSigned(overview.netTradingPnl)} tone={overview.netTradingPnl > 0 ? 'up' : overview.netTradingPnl < 0 ? 'down' : null} sub={<Link to="/journey" className="text-gold-300">from your journal</Link>} />
+        <Stat label="Estimated equity" value={fx(overview.estimatedEquity)} tone="gold" sub="net cashflow + trading P&L" />
+        <button className="text-left" onClick={() => setEditingBalance(true)} aria-label="Edit current account balance">
+          <Stat label="Current balance" value={overview.reportedBalance == null ? 'Set balance' : fx(overview.reportedBalance)}
+            sub={balance ? <span className="inline-flex items-center gap-1">as of {fmtDate(balance.asOf, tz)} <Pencil size={10} /></span> : 'entered by you from your broker'} />
+        </button>
+        <Stat label="Difference" value={overview.unexplained == null ? '—' : fxSigned(overview.unexplained)} tone={overview.unexplained == null || Math.abs(overview.unexplained) < 0.005 ? null : overview.unexplained > 0 ? 'up' : 'down'}
+          sub="balance − estimated equity" />
+      </div>
+      <p className="mt-2 text-[11px] leading-relaxed text-ink-400">
+        Net Trading P&L = profits − losses − costs (journal only) · Net Cash Contribution = deposits − withdrawals · Estimated Equity = contribution + net trading P&L.
+        The difference to your broker balance comes from trades not recorded here, open positions or broker adjustments.
+        KHR amounts are converted at the rate saved with each transaction; KHR display uses your current rate ({khrPerUsd.toLocaleString()} ៛/$).
+      </p>
+
+      <div className="mt-4 grid gap-4 lg:grid-cols-[1fr_320px]">
+        <div className="card min-w-0 overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-2 p-3">
+            <h3 className="text-sm font-semibold text-ink-100">History</h3>
+            <Segmented value={filter} onChange={setFilter} options={[{ value: 'all', label: 'All' }, { value: 'deposit', label: 'Deposits' }, { value: 'withdrawal', label: 'Withdrawals' }]} />
           </div>
-        )}
+          {items.loading ? <p className="p-6 text-center text-sm text-ink-400">Loading…</p> : items.error ? <p className="p-6 text-center text-sm text-down">{items.error}</p> : !list.length ? (
+            <div className="p-4"><Empty>No {filter === 'all' ? 'transactions' : `${filter}s`} yet.</Empty></div>
+          ) : (
+            <>
+              <div className="divide-y divide-white/5 md:hidden">
+                {list.map((f) => (
+                  <button key={f.id} className="flex w-full items-center gap-3 px-4 py-3 text-left active:bg-white/[0.03]" onClick={() => setEditing(f)}>
+                    <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${f.type === 'deposit' ? 'bg-up/15 text-up' : 'bg-down/15 text-down'}`}>{f.type === 'deposit' ? <ArrowDownCircle size={16} /> : <ArrowUpCircle size={16} />}</span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-medium text-ink-100">{f.type === 'deposit' ? 'Deposit' : 'Withdrawal'}{f.method ? ` · ${f.method}` : ''}{f.source === 'mt5' ? ' · MT5' : ''}</span>
+                      <span className="block truncate text-xs text-ink-400">{fmtDate(f.date, tz)}{f.reference ? ` · ${f.reference}` : ''}{f.notes ? ` · ${f.notes}` : ''}</span>
+                    </span>
+                    <span className="shrink-0 text-right">
+                      <span className={`num block text-sm font-semibold ${pnlClass(f.type === 'deposit' ? 1 : -1)}`}>{f.type === 'deposit' ? '+' : '−'}{usd(f.amountUsd)}</span>
+                      {f.currency === 'KHR' && <span className="num block text-[11px] text-ink-400">{khr(f.amount)}</span>}
+                    </span>
+                  </button>
+                ))}
+              </div>
+              <div className="hidden max-h-[560px] overflow-auto md:block">
+                <table className="table-x text-xs">
+                  <thead><tr><th>Date</th><th>Type</th><th>Amount</th><th>USD value</th><th>Method</th><th>Reference</th><th>Notes</th><th /></tr></thead>
+                  <tbody>{list.map((f) => (
+                    <tr key={f.id} className="cursor-pointer" onClick={() => setEditing(f)}>
+                      <td>{fmtDate(f.date, tz)}</td>
+                      <td className={f.type === 'deposit' ? 'text-up' : 'text-down'}>{f.type === 'deposit' ? 'Deposit' : 'Withdrawal'}</td>
+                      <td className="num">{f.currency === 'KHR' ? khr(f.amount) : usd(f.amount)}</td>
+                      <td className={`num ${pnlClass(f.type === 'deposit' ? 1 : -1)}`}>{f.type === 'deposit' ? '+' : '−'}{usd(f.amountUsd)}</td>
+                      <td>{f.method}</td><td className="num text-ink-400">{f.reference}</td><td className="max-w-[220px] truncate text-ink-400">{f.notes}</td>
+                      <td>{f.source === 'mt5' && <span className="rounded bg-ink-700 px-1 text-[9px]">MT5</span>}</td>
+                    </tr>
+                  ))}</tbody>
+                </table>
+              </div>
+            </>
+          )}
+        </div>
+
+        <div className="card min-w-0 p-3">
+          <h3 className="mb-2 text-sm font-semibold text-ink-100">Monthly summary</h3>
+          {!monthly.length ? <p className="text-xs text-ink-400">No deposits or withdrawals recorded.</p> : (
+            <div className="max-h-[520px] overflow-auto">
+              <table className="table-x text-xs">
+                <thead><tr><th>Month</th><th className="text-right">In</th><th className="text-right">Out</th><th className="text-right">Net</th></tr></thead>
+                <tbody>{monthly.map((m) => (
+                  <tr key={m.month}>
+                    <td>{monthLabel(m.month)}</td>
+                    <td className="num text-right text-up">{m.deposits ? fx(m.deposits) : '—'}</td>
+                    <td className="num text-right text-down">{m.withdrawals ? fx(m.withdrawals) : '—'}</td>
+                    <td className={`num text-right ${pnlClass(m.net)}`}>{fxSigned(m.net)}</td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            </div>
+          )}
+        </div>
       </div>
       {editing && <CashForm flow={editing} onClose={() => setEditing(null)} />}
+      {editingBalance && <BalanceForm balance={balance} onClose={() => setEditingBalance(false)} />}
     </div>
   );
 }
@@ -76,31 +137,71 @@ function CashForm({ flow, onClose }: { flow: Partial<CashFlow>; onClose: () => v
   const khrPerUsd = useSettings((s) => s.khrPerUsd);
   const [f, setF] = useState<Partial<CashFlow>>({ date: Math.floor(Date.now() / 1000), currency: 'USD', khrPerUsd, method: 'Bank transfer', ...flow });
   const [err, setErr] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const p = (x: Partial<CashFlow>) => setF((o) => ({ ...o, ...x }));
-  const usdValue = f.amount ? toUsd(f.amount, f.currency ?? 'USD', f.khrPerUsd ?? khrPerUsd) : 0;
+  const usdValue = f.amount ? toUsd(f.amount, f.currency === 'KHR' ? 'KHR' : 'USD', f.khrPerUsd ?? khrPerUsd) : 0;
   const save = async () => {
-    if (!f.amount || f.amount <= 0) { setErr('Enter a positive amount.'); return; }
-    await saveDoc<CashFlow>('cashflows', { ...(f as CashFlow), amountUsd: Math.round(usdValue * 100) / 100 });
-    onClose();
+    if (!f.amount || !(f.amount > 0)) { setErr('Enter a positive amount.'); return; }
+    if (f.type !== 'deposit' && f.type !== 'withdrawal') { setErr('Choose deposit or withdrawal.'); return; }
+    setSaving(true);
+    try {
+      await saveDoc<CashFlow>('cashflows', { ...(f as CashFlow), amountUsd: Math.round(usdValue * 100) / 100 });
+      onClose();
+    } catch (e: any) { setErr(e?.message ?? String(e)); } finally { setSaving(false); }
   };
   return (
     <Modal open onClose={onClose} title={`${f.id ? 'Edit' : 'Add'} ${f.type === 'deposit' ? 'deposit' : 'withdrawal'}`}
       footer={<>
-        {f.id && <button className="btn-danger mr-auto" onClick={async () => { if (confirm('Delete this transaction?')) { await removeDoc('cashflows', f.id!); onClose(); } }}><Trash2 size={14} /></button>}
-        <button className="btn" onClick={onClose}>Cancel</button><button className="btn-gold" onClick={save}><Plus size={14} /> Save</button>
+        {f.id && (confirmDelete
+          ? <button className="btn-danger mr-auto" onClick={async () => { await removeDoc('cashflows', f.id!); onClose(); }}><Trash2 size={14} /> Confirm delete</button>
+          : <button className="btn-danger mr-auto" onClick={() => setConfirmDelete(true)}><Trash2 size={14} /> Delete</button>)}
+        <button className="btn" onClick={onClose}>Cancel</button><button className="btn-gold" disabled={saving} onClick={save}><Plus size={14} /> Save</button>
       </>}>
       <div className="grid grid-cols-2 gap-3">
-        <Field label="Type" className="col-span-2"><Segmented value={f.type ?? 'deposit'} onChange={(v) => p({ type: v })} options={[{ value: 'deposit', label: 'Deposit' }, { value: 'withdrawal', label: 'Withdrawal' }]} /></Field>
-        <Field label={`Date (${tz})`}><input type="date" className="input" value={toLocalInput(f.date!, tz).slice(0, 10)} onChange={(e) => p({ date: fromLocalInput(e.target.value + 'T12:00', tz) })} /></Field>
-        <Field label="Currency"><select className="input" value={f.currency} onChange={(e) => p({ currency: e.target.value as any })}><option>USD</option><option>KHR</option></select></Field>
-        <Field label={`Amount (${f.currency})`}><input type="number" step="0.01" className="input" value={f.amount ?? ''} onChange={(e) => p({ amount: Number(e.target.value) })} /></Field>
+        <Field label="Type" className="col-span-2"><Segmented value={f.type === 'withdrawal' ? 'withdrawal' : 'deposit'} onChange={(v) => p({ type: v })} options={[{ value: 'deposit', label: 'Deposit' }, { value: 'withdrawal', label: 'Withdrawal' }]} /></Field>
+        <Field label={`Date (${tz})`}><input type="date" className="input h-10" value={toLocalInput(f.date!, tz).slice(0, 10)} onChange={(e) => e.target.value && p({ date: fromLocalInput(e.target.value + 'T12:00', tz) })} /></Field>
+        <Field label="Currency"><select className="input h-10" value={f.currency} onChange={(e) => p({ currency: e.target.value as CashFlow['currency'] })}><option>USD</option><option>KHR</option></select></Field>
+        <Field label={`Amount (${f.currency})`}><input type="number" inputMode="decimal" step="any" className="input h-10 font-mono" value={f.amount ?? ''} onChange={(e) => p({ amount: e.target.value === '' ? undefined : Number(e.target.value) })} /></Field>
         {f.currency === 'KHR'
-          ? <Field label="Rate (៛ per $1)" hint={`= ${usd(usdValue)}`}><input type="number" className="input" value={f.khrPerUsd ?? khrPerUsd} onChange={(e) => p({ khrPerUsd: Number(e.target.value) })} /></Field>
+          ? <Field label="Rate (៛ per $1)" hint={`= ${usd(usdValue)}`}><input type="number" inputMode="decimal" className="input h-10 font-mono" value={f.khrPerUsd ?? khrPerUsd} onChange={(e) => p({ khrPerUsd: Number(e.target.value) })} /></Field>
           : <div />}
-        <Field label="Payment method"><input className="input" list="methods" value={f.method ?? ''} onChange={(e) => p({ method: e.target.value })} /><datalist id="methods">{METHODS.map((m) => <option key={m} value={m} />)}</datalist></Field>
-        <Field label="Transaction reference"><input className="input" value={f.reference ?? ''} onChange={(e) => p({ reference: e.target.value })} /></Field>
+        <Field label="Payment method"><input className="input h-10" list="methods" value={f.method ?? ''} onChange={(e) => p({ method: e.target.value })} /><datalist id="methods">{METHODS.map((m) => <option key={m} value={m} />)}</datalist></Field>
+        <Field label="Transaction reference"><input className="input h-10" value={f.reference ?? ''} onChange={(e) => p({ reference: e.target.value })} /></Field>
         <Field label="Notes" className="col-span-2"><textarea className="input" value={f.notes ?? ''} onChange={(e) => p({ notes: e.target.value })} /></Field>
       </div>
+      {err && <p className="mt-2 text-sm text-down">{err}</p>}
+    </Modal>
+  );
+}
+
+function BalanceForm({ balance, onClose }: { balance: AccountBalance | null; onClose: () => void }) {
+  const tz = useSettings((s) => s.timezone);
+  const [amount, setAmount] = useState<string>(balance ? String(balance.amount) : '');
+  const [asOf, setAsOf] = useState(() => toLocalInput(balance?.asOf ?? Date.now() / 1000, tz));
+  const [notes, setNotes] = useState(balance?.notes ?? '');
+  const [err, setErr] = useState('');
+  const save = async () => {
+    const v = Number(amount);
+    if (amount.trim() === '' || !Number.isFinite(v)) { setErr('Enter your current account balance in USD.'); return; }
+    try {
+      await saveDoc<AccountBalance>('cashflows', { ...(balance ?? {}), id: BALANCE_ID, type: 'balance', amount: Math.round(v * 100) / 100, asOf: fromLocalInput(asOf, tz), notes: notes || undefined });
+      onClose();
+    } catch (e: any) { setErr(e?.message ?? String(e)); }
+  };
+  return (
+    <Modal open onClose={onClose} title="Current account balance"
+      footer={<>
+        {balance && <button className="btn-danger mr-auto" onClick={async () => { await removeDoc('cashflows', BALANCE_ID); onClose(); }}><Trash2 size={14} /> Clear</button>}
+        <button className="btn" onClick={onClose}>Cancel</button><button className="btn-gold" onClick={save}><Wallet size={14} /> Save balance</button>
+      </>}>
+      <p className="mb-3 text-xs text-ink-400">Copy the balance shown by your broker. It is stored for reference only — it is not a deposit and does not change your trading P&L.</p>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="Balance (USD)" className="col-span-2 sm:col-span-1"><input type="number" inputMode="decimal" step="any" className="input h-10 font-mono" value={amount} onChange={(e) => setAmount(e.target.value)} /></Field>
+        <Field label={`As of (${tz})`} className="col-span-2 sm:col-span-1"><input type="datetime-local" className="input h-10" value={asOf} onChange={(e) => setAsOf(e.target.value)} /></Field>
+        <Field label="Notes" className="col-span-2"><input className="input h-10" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="e.g. after closing all positions" /></Field>
+      </div>
+      {balance?.updatedAt && <p className="mt-2 text-[11px] text-ink-400">Last updated {fmtDateTime(balance.updatedAt / 1000, tz)} · day {dayKey(balance.asOf, tz)}</p>}
       {err && <p className="mt-2 text-sm text-down">{err}</p>}
     </Modal>
   );

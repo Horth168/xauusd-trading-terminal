@@ -4,7 +4,8 @@
  * (Agent roles follow the "investment committee" pattern of HKUDS/Vibe-Trading, re-implemented for XAUUSD.)
  */
 import type { AnalysisContext } from './context';
-import { fairValueGaps, isDisplacement, orderBlocks, premiumDiscount } from './smc';
+import { fairValueGaps, inducement, isDisplacement, orderBlocks, premiumDiscount, supplyDemand } from './smc';
+import { equalLevels } from './structure';
 import type { AgentReport, AnalysisTf, Bias, Evidence, MarketSnapshot, Side, TradePlan } from './types';
 
 const f = (v: number, d = 2) => (Number.isFinite(v) ? v.toFixed(d) : 'n/a');
@@ -51,6 +52,17 @@ export function indicatorAgent(ctx: AnalysisContext, side: Side | null): AgentRe
     { label: `ATR ${p.atr}`, detail: f(x.atr), supports: 'neutral' },
   ];
   if (x.volume != null && x.volumeAvg != null) ev.push({ label: 'Tick volume', detail: `${x.volume} vs 20-bar avg ${f(x.volumeAvg, 0)}`, supports: 'neutral' });
+  // Extended coverage: informational evidence. The score below keeps its original, documented rules.
+  const ext: Evidence[] = [];
+  if (x.ema9 != null && x.ema20 != null && x.ema50 != null) {
+    const stack = [x.ema9, x.ema20, x.ema50, x.ema100 ?? NaN, x.ema200 ?? NaN].filter((v) => Number.isFinite(v));
+    const up = stack.every((v, k) => k === 0 || stack[k - 1] > v), dn = stack.every((v, k) => k === 0 || stack[k - 1] < v);
+    ext.push({ label: 'EMA 9/20/50/100/200', detail: `${f(x.ema9)} / ${f(x.ema20)} / ${f(x.ema50)} / ${x.ema100 != null ? f(x.ema100) : 'n/a'} / ${x.ema200 != null ? f(x.ema200) : 'n/a'}${up ? ' (bullish stack)' : dn ? ' (bearish stack)' : ' (mixed)'}`, supports: up ? 'BUY' : dn ? 'SELL' : 'neutral' });
+  }
+  if (x.macd != null && x.macdSignal != null && x.macdHist != null) ext.push({ label: 'MACD 12,26,9', detail: `${f(x.macd, 3)} / signal ${f(x.macdSignal, 3)} / hist ${f(x.macdHist, 3)}`, supports: x.macdHist > 0 ? 'BUY' : x.macdHist < 0 ? 'SELL' : 'neutral' });
+  if (x.bbUpper != null && x.bbLower != null && x.bbMid != null) ext.push({ label: 'Bollinger 20,2', detail: `${f(x.bbLower)} / ${f(x.bbMid)} / ${f(x.bbUpper)}${x.close > x.bbUpper ? ' (close above upper band)' : x.close < x.bbLower ? ' (close below lower band)' : ''}`, supports: 'neutral' });
+  if (x.supertrend != null && x.supertrendDir != null) ext.push({ label: 'Supertrend 10,3', detail: `${x.supertrendDir === 1 ? 'up' : 'down'} at ${f(x.supertrend)}`, supports: x.supertrendDir === 1 ? 'BUY' : 'SELL' });
+  ext.push({ label: 'VWAP', detail: x.vwap != null ? f(x.vwap) : 'not available: this data source has no real volume', supports: x.vwap != null ? (x.close > x.vwap ? 'BUY' : 'SELL') : 'neutral' });
   const bullVotes = ev.filter((e) => e.supports === 'BUY').length, bearVotes = ev.filter((e) => e.supports === 'SELL').length;
   const verdict: Bias = bullVotes >= bearVotes + 2 ? 'bullish' : bearVotes >= bullVotes + 2 ? 'bearish' : 'neutral';
   const warnings: string[] = [];
@@ -63,7 +75,7 @@ export function indicatorAgent(ctx: AnalysisContext, side: Side | null): AgentRe
     if (buy ? x.rsi < 70 : x.rsi > 30) score += 3; else warnings.push(`RSI ${f(x.rsi, 1)} is stretched in the trade direction`);
     if (x.adx >= 20) score += 3; else warnings.push(`ADX ${f(x.adx, 1)} — weak trend strength`);
   }
-  return { agent: 'indicators', title: 'Technical Indicator Analyst', verdict, score: clamp(score), maxScore: 20, summary: `${bullVotes} bullish vs ${bearVotes} bearish readings on ${ctx.entryTf}.`, evidence: ev, warnings, data: { ...x } };
+  return { agent: 'indicators', title: 'Technical Indicator Analyst', verdict, score: clamp(score), maxScore: 20, summary: `${bullVotes} bullish vs ${bearVotes} bearish core readings on ${ctx.entryTf}.`, evidence: [...ev, ...ext], warnings, data: { ...x } };
 }
 
 export function smcAgent(ctx: AnalysisContext, side: Side | null): AgentReport {
@@ -79,11 +91,17 @@ export function smcAgent(ctx: AnalysisContext, side: Side | null): AgentReport {
   let disp: { dir: 'bullish' | 'bearish'; ago: number } | null = null;
   for (let k = i; k >= Math.max(0, i - 15); k--) { const d = isDisplacement(bars[k], atrArr[k]); if (d) { disp = { dir: d, ago: i - k }; break; } }
   const pd = premiumDiscount(st.swings, bars[i].close);
+  const eq = equalLevels(bars, st.swings, atrArr[i] || 0, ctx.cfg.swingLookback).filter((e) => !e.taken).slice(-4);
+  const sd = supplyDemand(bars, atrArr).filter((z) => !z.mitigated).slice(-3);
+  const idm = inducement(bars, st.events, st.swings);
   const ev: Evidence[] = [];
   for (const s of sweeps.slice(-2)) ev.push({ label: `${s.side === 'buy' ? 'Buy' : 'Sell'}-side sweep`, detail: `wick ${f(s.extreme)} beyond ${f(s.level)}, closed back inside (${i - s.index} bars ago)`, supports: s.side === 'buy' ? 'SELL' : 'BUY' });
   for (const z of [...fvgs.slice(-2), ...obs.slice(-2)]) ev.push({ label: `${z.direction} ${z.kind}`, detail: `${f(z.bottom)}–${f(z.top)} (unmitigated)`, supports: z.direction === 'bullish' ? 'BUY' : 'SELL' });
   if (disp) ev.push({ label: 'Displacement', detail: `${disp.dir} candle ${disp.ago} bars ago (body ≥ 1.2 ATR)`, supports: disp.dir === 'bullish' ? 'BUY' : 'SELL' });
-  ev.push({ label: 'Premium / discount', detail: Number.isFinite(pd.pct) ? `${pd.zone} (${(pd.pct * 100).toFixed(0)}% of ${f(pd.low)}–${f(pd.high)})` : 'range unknown', supports: pd.zone === 'discount' ? 'BUY' : pd.zone === 'premium' ? 'SELL' : 'neutral' });
+  ev.push({ label: 'Premium / discount', detail: Number.isFinite(pd.pct) ? `${pd.zone} (${(pd.pct * 100).toFixed(0)}% of dealing range ${f(pd.low)}–${f(pd.high)}, equilibrium ${f((pd.low + pd.high) / 2)})` : 'range unknown', supports: pd.zone === 'discount' ? 'BUY' : pd.zone === 'premium' ? 'SELL' : 'neutral' });
+  for (const e of eq) ev.push({ label: e.kind === 'EQH' ? 'Equal highs (buy-side liquidity)' : 'Equal lows (sell-side liquidity)', detail: `${f(e.price)}, not yet taken`, supports: 'neutral' });
+  for (const z of sd) ev.push({ label: z.direction === 'bullish' ? 'Demand zone' : 'Supply zone', detail: `${f(z.bottom)}–${f(z.top)} (fresh)`, supports: 'neutral' });
+  if (idm) ev.push({ label: 'Inducement', detail: `internal ${idm.direction === 'bullish' ? 'low' : 'high'} ${f(idm.price)} after the last ${idm.direction} break, ${idm.swept ? 'swept' : 'not swept yet'}; protected level ${f(idm.protectedLevel)}`, supports: 'neutral' });
   const b = ev.filter((e) => e.supports === 'BUY').length, s = ev.filter((e) => e.supports === 'SELL').length;
   let score = 0;
   const warnings: string[] = [];
@@ -97,38 +115,58 @@ export function smcAgent(ctx: AnalysisContext, side: Side | null): AgentReport {
   return {
     agent: 'smc', title: 'Smart Money Concepts Analyst', verdict: b > s ? 'bullish' : s > b ? 'bearish' : 'neutral', score: clamp(score), maxScore: 20,
     summary: `${sweeps.length} recent sweep(s), ${fvgs.length} open FVG, ${obs.length} active order block(s); price in ${pd.zone}. Patterns are read from OHLC only — no order-flow data.`,
-    evidence: ev, warnings, data: { fvgs, obs, sweeps, pd },
+    evidence: ev, warnings, data: { fvgs, obs, sweeps, pd, equal: eq, supplyDemand: sd, inducement: idm },
   };
 }
 
+/** MTF weights by role (sum 20). Timeframes without data are excluded and the score is re-normalised, with a warning. */
+export const MTF_WEIGHTS = { direction: 3, structure: 5, bias: 5, setup: 4, entry: 3 } as const;
+
 export function mtfAgent(ctx: AnalysisContext, side: Side | null): AgentReport {
-  const tfs: AnalysisTf[] = ['H4', 'H1', 'M15', ctx.entryTf];
-  const roles: Record<string, string> = { H4: 'major trend', H1: 'trading bias', M15: 'setup', M5: 'entry', M1: 'refinement' };
-  const weights: Record<string, number> = { H4: 6, H1: 6, M15: 4, M5: 4, M1: 4 };
+  const m = ctx.cfg.mtf;
+  const roles: [keyof typeof MTF_WEIGHTS, AnalysisTf, string][] = [
+    ['direction', m.direction, 'overall direction'], ['structure', m.structure, 'major structure'], ['bias', m.bias, 'trading bias'],
+    ['setup', m.setup, 'setup'], ['entry', ctx.entryTf, 'entry'],
+  ];
   const ev: Evidence[] = [];
   const biases: Partial<Record<AnalysisTf, Bias>> = {};
-  for (const tf of Array.from(new Set(tfs))) {
+  const weightOf: Partial<Record<AnalysisTf, number>> = {};
+  const missing: AnalysisTf[] = [];
+  for (const [role, tf, label] of roles) {
+    if (weightOf[tf] != null) { weightOf[tf] = weightOf[tf]! + MTF_WEIGHTS[role]; continue; }
+    if (missing.includes(tf)) continue;
     const st = ctx.structure[tf];
     const ind = ctx.ind[tf];
+    if (!st && !ind) { missing.push(tf); ev.push({ label: `${tf} (${label})`, detail: 'no data / not enough closed candles', supports: 'neutral' }); continue; }
+    weightOf[tf] = MTF_WEIGHTS[role];
     let bias: Bias = st?.bias ?? 'neutral';
     // Tie-break a neutral structure with EMA alignment.
     if (bias === 'neutral' && ind) bias = ind.ema12 > ind.ema26 && ind.close > ind.ema26 ? 'bullish' : ind.ema12 < ind.ema26 && ind.close < ind.ema26 ? 'bearish' : 'neutral';
     biases[tf] = bias;
-    ev.push({ label: `${tf} (${roles[tf]})`, detail: st ? `${bias} — ${st.trendLabel}` : 'no data', supports: bias === 'bullish' ? 'BUY' : bias === 'bearish' ? 'SELL' : 'neutral' });
+    ev.push({ label: `${tf} (${label})`, detail: st ? `${bias}: ${st.trendLabel}` : `${bias}: EMA alignment only`, supports: bias === 'bullish' ? 'BUY' : bias === 'bearish' ? 'SELL' : 'neutral' });
   }
   const vals = Object.values(biases);
-  const agree = vals.every((v) => v === vals[0]) && vals[0] !== 'neutral';
+  const agree = vals.length > 0 && vals.every((v) => v === vals[0]) && vals[0] !== 'neutral';
   let score = 0;
   const warnings: string[] = [];
+  if (missing.length) warnings.push(`no usable data for ${missing.join(', ')}; its weight is excluded`);
   if (side) {
     const want = sideBias(side);
-    for (const [tf, b] of Object.entries(biases)) {
-      if (b === want) score += weights[tf] ?? 0;
-      else if (b !== 'neutral') warnings.push(`${tf} is ${b} — conflicts with ${side}`);
+    let got = 0, avail = 0;
+    for (const [tf, b] of Object.entries(biases) as [AnalysisTf, Bias][]) {
+      const w = weightOf[tf] ?? 0;
+      avail += w;
+      if (b === want) got += w;
+      else if (b !== 'neutral') warnings.push(`${tf} is ${b}, conflicts with ${side}`);
     }
+    score = avail > 0 ? (got * 20) / avail : 0;
   }
-  const verdict: Bias = agree ? vals[0] : (biases.H1 === biases.H4 ? biases.H1 ?? 'neutral' : 'neutral');
-  return { agent: 'mtf', title: 'Multi-Timeframe Analyst', verdict, score: clamp(score), maxScore: 20, summary: agree ? `All timeframes ${vals[0]}.` : 'Timeframes are not fully aligned.', evidence: ev, warnings, data: { biases } };
+  const verdict: Bias = agree ? vals[0] : (biases[m.bias] === biases[m.structure] ? biases[m.bias] ?? 'neutral' : 'neutral');
+  return {
+    agent: 'mtf', title: 'Multi-Timeframe Analyst', verdict, score: clamp(score), maxScore: 20,
+    summary: agree ? `All timeframes ${vals[0]}.` : `Timeframes are not fully aligned (${m.direction} direction: ${biases[m.direction] ?? 'n/a'}).`,
+    evidence: ev, warnings, data: { biases, missing, weights: weightOf },
+  };
 }
 
 export function riskAgent(ctx: AnalysisContext, side: Side | null, plan: TradePlan | null, mkt: MarketSnapshot): AgentReport {
@@ -137,11 +175,11 @@ export function riskAgent(ctx: AnalysisContext, side: Side | null, plan: TradePl
   const warnings: string[] = [];
   const atrNow = ctx.ind[ctx.entryTf]?.atr ?? NaN;
   ev.push({ label: 'Spread', detail: `${f(mkt.spread, mkt.digits)} (max ${f(cfg.maxSpread)})`, supports: 'neutral' });
-  ev.push({ label: 'Data', detail: mkt.live ? `LIVE ${mkt.server ?? 'Exness MT5'}` : `${mkt.source} — not live Exness data`, supports: 'neutral' });
+  ev.push({ label: 'Data', detail: `${mkt.source}${mkt.freshness ? ` · ${mkt.freshness.toUpperCase()}` : ''}${mkt.ageSec != null ? ` · price age ${Math.round(mkt.ageSec)}s` : ''}${mkt.spreadAssumed ? ' · spread assumed' : ''}`, supports: 'neutral' });
   if (!side || !plan) return { agent: 'risk', title: 'Risk Analyst', verdict: 'fail', score: 0, maxScore: 20, summary: 'No trade plan to evaluate.', evidence: ev, warnings };
   let score = 0;
   const fails: string[] = [];
-  ev.push({ label: 'Risk : reward', detail: `1 : ${plan.rr1.toFixed(2)} (TP1), 1 : ${plan.rr2.toFixed(2)} (TP2)`, supports: 'neutral' });
+  ev.push({ label: 'Risk : reward', detail: `1 : ${plan.rr1.toFixed(2)} (TP1), 1 : ${plan.rr2.toFixed(2)} (TP2)${plan.rr3 != null ? `, 1 : ${plan.rr3.toFixed(2)} (TP3)` : ''}`, supports: 'neutral' });
   ev.push({ label: 'Stop distance', detail: `${f(plan.risk)} = ${(plan.risk / atrNow).toFixed(2)} ATR — ${plan.slMethod}`, supports: 'neutral' });
   if (plan.rr1 >= cfg.minRR - 1e-9) score += 6; else fails.push(`RR ${plan.rr1.toFixed(2)} below minimum ${cfg.minRR}`);
   if (plan.blockingLevel == null) score += 2; else {
@@ -156,7 +194,7 @@ export function riskAgent(ctx: AnalysisContext, side: Side | null, plan: TradePl
   const cur = side === 'BUY' ? mkt.ask : mkt.bid;
   const run = (cur - plan.entryRef) * (side === 'BUY' ? 1 : -1);
   if (run <= 0.5 * plan.risk) score += 4; else fails.push(`late entry: price is ${(run / plan.risk).toFixed(2)}R beyond the entry`);
-  if (!mkt.live) fails.push('market data is not live Exness MT5 data');
+  if (!mkt.fresh) fails.push(`market data is not fresh (${mkt.freshness ?? 'unknown'}${mkt.ageSec != null ? `, ${Math.round(mkt.ageSec)}s old` : ''})`);
   for (const x of fails) warnings.push(x);
   return { agent: 'risk', title: 'Risk Analyst', verdict: fails.length ? 'fail' : 'pass', score: fails.length ? Math.min(clamp(score), 10) : clamp(score), maxScore: 20, summary: fails.length ? `Rejected: ${fails.join('; ')}.` : 'Risk parameters acceptable.', evidence: ev, warnings, data: { fails } };
 }

@@ -2,15 +2,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AreaSeries, BarSeries, CandlestickSeries, ColorType, CrosshairMode, HistogramSeries, LineSeries, LineStyle, LineType,
   createChart, createSeriesMarkers,
-  type IChartApi, type IPriceLine, type ISeriesApi, type ISeriesMarkersPluginApi, type SeriesMarker, type SeriesType, type Time, type UTCTimestamp,
+  type IChartApi, type IPriceLine, type ISeriesApi, type ISeriesMarkersPluginApi, type LineWidth, type SeriesMarker, type SeriesType, type Time, type UTCTimestamp,
+  type DeepPartial, type ChartOptions,
 } from 'lightweight-charts';
-import { ChevronsLeft, ChevronsRight, Eye, EyeOff, Loader2, Pause, Play, Settings2, X } from 'lucide-react';
+import { ChevronsLeft, ChevronsRight, CloudOff, Eye, EyeOff, Info, Loader2, Pause, Play, RefreshCw, Settings2, X } from 'lucide-react';
 import { feed, useFeed } from '../market/feed';
 import { upsertBar } from '../market/aggregate';
 import { bucketStart, getTimeframe } from '../market/timeframes';
 import type { Bar } from '../market/types';
 import { useSettings, type IndicatorInstance } from '../store/settings';
-import { computeInstance, indicatorMeta, useScripts } from '../indicators/registry';
+import { computeInstance, indicatorMeta, paneOverride, useScripts } from '../indicators/registry';
 import { heikinAshi } from '../indicators/ta';
 import type { IndicatorOutput } from '../indicators/types';
 import { fmtDateTime, fmtTime, fmtDate, tzOffset } from '../lib/time';
@@ -22,6 +23,9 @@ import { useAlerts, createPriceAlert } from '../alerts/engine';
 import { useAiOverlay } from '../ai/ui/overlayStore';
 import { addOverlayLines, overlayMarkers } from '../ai/ui/overlayMarks';
 import { AiZones } from '../ai/ui/AiZones';
+import type { AiColors } from '../ai/ui/overlayMarks';
+import { token, useResolvedTheme } from '../store/theme';
+import { providerLabel } from '../market/providers/labels';
 
 interface Props {
   index: number;
@@ -36,7 +40,49 @@ export interface PaneApi {
   startReplay: () => void;
 }
 
-const COLORS = { up: '#22b07d', down: '#e5484d', bg: '#0b0b0d', grid: '#16161a', text: '#9a9aa5' };
+/**
+ * Theme token as a comma-separated rgba() string. lightweight-charts' colour parser expects the classic syntax,
+ * so the space-separated `rgb(r g b / a)` returned by token() is converted.
+ */
+function tok(name: string, alpha = 1): string {
+  const m = /rgb\((\d+)\s+(\d+)\s+(\d+)/.exec(token(name));
+  return m ? `rgba(${m[1]}, ${m[2]}, ${m[3]}, ${alpha})` : alpha === 1 ? '#888888' : `rgba(136, 136, 136, ${alpha})`;
+}
+
+/** Chart colours resolved from the theme's CSS variables (re-read whenever the theme changes). */
+function chartColors() {
+  return {
+    bg: tok('ink-950'), text: tok('ink-300'), grid: tok('contrast', 0.045), border: tok('contrast', 0.08),
+    cross: tok('ink-400'), crossLabel: tok('ink-700'), up: tok('up'), down: tok('down'),
+    gold: tok('gold-400'), goldTop: tok('gold-400', 0.28), goldBottom: tok('gold-400', 0), info: tok('info'),
+    alert: '#E59A4F', fg: tok('ink-100'), sep: tok('contrast', 0.06), sepHover: tok('contrast', 0.12),
+  };
+}
+type ChartColors = ReturnType<typeof chartColors>;
+
+const aiColors = (c: ChartColors): AiColors => ({ up: c.up, down: c.down, gold: c.gold, info: c.info, liquidity: '#B58CE0', choch: '#B58CE0', sweep: '#E59A4F' });
+
+function chartThemeOptions(c: ChartColors): DeepPartial<ChartOptions> {
+  return {
+    layout: { background: { type: ColorType.Solid, color: c.bg }, textColor: c.text, panes: { separatorColor: c.sep, separatorHoverColor: c.sepHover } },
+    grid: { vertLines: { color: c.grid }, horzLines: { color: c.grid } },
+    crosshair: { vertLine: { color: c.cross, labelBackgroundColor: c.crossLabel }, horzLine: { color: c.cross, labelBackgroundColor: c.crossLabel } },
+    rightPriceScale: { borderColor: c.border },
+    timeScale: { borderColor: c.border },
+  };
+}
+
+/** Options applied to the main price series for the current theme + chart type (live price line in gold). */
+function mainSeriesOptions(type: string, c: ChartColors) {
+  const live = { priceLineVisible: true, priceLineColor: c.gold, priceLineStyle: LineStyle.Dashed, priceLineWidth: 1 as LineWidth, lastValueVisible: true };
+  if (type === 'line') return { ...live, color: c.gold };
+  if (type === 'area') return { ...live, lineColor: c.gold, topColor: c.goldTop, bottomColor: c.goldBottom };
+  if (type === 'bars') return { ...live, upColor: c.up, downColor: c.down };
+  return { ...live, upColor: c.up, downColor: c.down, wickUpColor: c.up, wickDownColor: c.down, borderVisible: false };
+}
+
+const withAlpha = (color: string, hexAlpha: string) => (/^#[0-9a-f]{6}$/i.test(color) ? color + hexAlpha : color);
+const asWidth = (w: number | undefined): LineWidth => Math.max(1, Math.min(4, Math.round(w ?? 2))) as LineWidth;
 
 interface IndRender {
   key: string;
@@ -56,7 +102,13 @@ export function ChartPane({ index, active, onActivate, onEditIndicator, register
   const scripts = useScripts((s) => s.scripts);
   const alerts = useAlerts((s) => s.alerts);
   const marks = useChartMarks();
-  const aiOv = useAiOverlay();
+  const aiVisible = useAiOverlay((s) => s.visible);
+  const aiOverlay = useAiOverlay((s) => s.overlay);
+  const aiReport = useAiOverlay((s) => s.report);
+  const aiLayers = useAiOverlay((s) => s.layers);
+  const theme = useResolvedTheme((s) => s.theme);
+  const [initialColors] = useState(chartColors);
+  const colorsRef = useRef<ChartColors>(initialColors);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
@@ -71,6 +123,8 @@ export function ChartPane({ index, active, onActivate, onEditIndicator, register
   const [chartReady, setChartReady] = useState<{ chart: IChartApi; series: ISeriesApi<SeriesType> } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [empty, setEmpty] = useState(false);
+  const [retry, setRetry] = useState(0);
   const [legendIdx, setLegendIdx] = useState<number | null>(null);
   const [indErrors, setIndErrors] = useState<Record<string, string>>({});
   const [, bump] = useState(0);
@@ -92,14 +146,19 @@ export function ChartPane({ index, active, onActivate, onEditIndicator, register
   // ---------- chart lifecycle ----------
   useEffect(() => {
     const el = containerRef.current!;
+    const c = chartColors();
+    colorsRef.current = c;
+    const themed = chartThemeOptions(c);
     const chart = createChart(el, {
+      ...themed,
       autoSize: true,
-      layout: { background: { type: ColorType.Solid, color: COLORS.bg }, textColor: COLORS.text, fontSize: 11, panes: { separatorColor: '#1e1e23', separatorHoverColor: '#2a2a31' }, attributionLogo: false },
-      grid: { vertLines: { color: COLORS.grid }, horzLines: { color: COLORS.grid } },
-      crosshair: { mode: CrosshairMode.Normal, vertLine: { color: '#6b6b76', labelBackgroundColor: '#2a2a31' }, horzLine: { color: '#6b6b76', labelBackgroundColor: '#2a2a31' } },
-      rightPriceScale: { borderColor: '#1e1e23', scaleMargins: { top: 0.08, bottom: 0.08 } },
-      timeScale: { borderColor: '#1e1e23', timeVisible: true, secondsVisible: false, rightOffset: 8, barSpacing: 7 },
+      layout: { ...themed.layout, fontSize: 11, fontFamily: "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace", attributionLogo: false },
+      crosshair: { ...themed.crosshair, mode: CrosshairMode.Normal },
+      rightPriceScale: { ...themed.rightPriceScale, scaleMargins: { top: 0.08, bottom: 0.08 } },
+      timeScale: { ...themed.timeScale, timeVisible: true, secondsVisible: false, rightOffset: 8, barSpacing: 7, minBarSpacing: 0.5 },
       kineticScroll: { touch: true, mouse: false },
+      handleScale: { axisPressedMouseMove: true, mouseWheel: true, pinch: true },
+      handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
     });
     chartRef.current = chart;
     chart.subscribeCrosshairMove((p) => {
@@ -116,8 +175,8 @@ export function ChartPane({ index, active, onActivate, onEditIndicator, register
       if (useDrawings.getState().tool === 'cursor') useDrawings.getState().select(null);
     });
     return () => {
-      chart.remove();
       chartRef.current = null;
+      chart.remove();
       mainRef.current = null;
       markersRef.current = null;
       indRef.current.clear();
@@ -141,16 +200,30 @@ export function ChartPane({ index, active, onActivate, onEditIndicator, register
     });
   }, [tz, digits]);
 
+  // theme: recolour the existing chart in place (no re-creation, nothing to leak)
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    const c = chartColors();
+    colorsRef.current = c;
+    chart.applyOptions(chartThemeOptions(c));
+    mainRef.current?.applyOptions(mainSeriesOptions(cfg.chartType, c));
+    askLineRef.current?.applyOptions({ color: c.info });
+    updateMarkers();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [theme]);
+
   // main series (recreated when chart type changes)
   useEffect(() => {
     const chart = chartRef.current!;
-    if (mainRef.current) { chart.removeSeries(mainRef.current); markersRef.current = null; }
+    if (mainRef.current) { markersRef.current?.detach(); chart.removeSeries(mainRef.current); markersRef.current = null; }
     const fmt = { type: 'price' as const, precision: digits, minMove: 1 / 10 ** digits };
+    const c = colorsRef.current;
     let s: ISeriesApi<SeriesType>;
-    if (cfg.chartType === 'line') s = chart.addSeries(LineSeries, { color: '#e8c25a', lineWidth: 2, priceFormat: fmt });
-    else if (cfg.chartType === 'area') s = chart.addSeries(AreaSeries, { lineColor: '#e8c25a', topColor: 'rgba(232,194,90,0.3)', bottomColor: 'rgba(232,194,90,0)', priceFormat: fmt });
-    else if (cfg.chartType === 'bars') s = chart.addSeries(BarSeries, { upColor: COLORS.up, downColor: COLORS.down, priceFormat: fmt });
-    else s = chart.addSeries(CandlestickSeries, { upColor: COLORS.up, downColor: COLORS.down, borderVisible: false, wickUpColor: COLORS.up, wickDownColor: COLORS.down, priceFormat: fmt });
+    if (cfg.chartType === 'line') s = chart.addSeries(LineSeries, { ...mainSeriesOptions('line', c), lineWidth: 2, priceFormat: fmt });
+    else if (cfg.chartType === 'area') s = chart.addSeries(AreaSeries, { ...mainSeriesOptions('area', c), lineWidth: 2, priceFormat: fmt });
+    else if (cfg.chartType === 'bars') s = chart.addSeries(BarSeries, { ...mainSeriesOptions('bars', c), priceFormat: fmt });
+    else s = chart.addSeries(CandlestickSeries, { ...mainSeriesOptions('candles', c), priceFormat: fmt });
     mainRef.current = s;
     markersRef.current = createSeriesMarkers(s, []);
     askLineRef.current = null;
@@ -200,15 +273,21 @@ export function ChartPane({ index, active, onActivate, onEditIndicator, register
         if (r.o) {
           const separate = r.o.plots.some((p) => p.pane === 'separate');
           const pane = separate ? ++paneCounter : 0;
+          // An oscillator the user moved onto the price chart gets its own hidden scale so it can't squash the candles.
+          const ownScale = !separate && paneOverride(r.inst) === 'overlay' && !indicatorMeta(r.inst.type).overlay;
+          const scaleId = ownScale ? `ind-${r.inst.uid}` : undefined;
           for (const p of r.o.plots) {
             const color = r.inst.colors[p.id] ?? p.color;
-            const common = { priceLineVisible: false, lastValueVisible: true, title: '', priceFormat: { type: 'price' as const, precision: pane ? 2 : digits, minMove: pane ? 0.01 : 1 / 10 ** digits } };
+            const precise = pane > 0 || ownScale;
+            const common = { priceLineVisible: false, lastValueVisible: !ownScale, title: '', ...(scaleId ? { priceScaleId: scaleId } : {}), priceFormat: { type: 'price' as const, precision: precise ? 2 : digits, minMove: precise ? 0.01 : 1 / 10 ** digits } };
+            const lineWidth = asWidth(p.lineWidth ?? r.inst.lineWidth);
             let s: ISeriesApi<SeriesType>;
             if (p.style === 'histogram') s = chart.addSeries(HistogramSeries, { ...common, color }, pane);
-            else if (p.style === 'area') s = chart.addSeries(AreaSeries, { ...common, lineColor: color, topColor: color + '55', bottomColor: color + '00', lineWidth: (p.lineWidth ?? r.inst.lineWidth) as any }, pane);
-            else s = chart.addSeries(LineSeries, { ...common, color, lineWidth: (p.lineWidth ?? r.inst.lineWidth) as any, lineType: p.style === 'step' ? LineType.WithSteps : LineType.Simple, lineVisible: p.style !== 'dots', pointMarkersVisible: p.style === 'dots', crosshairMarkerVisible: false }, pane);
+            else if (p.style === 'area') s = chart.addSeries(AreaSeries, { ...common, lineColor: color, topColor: withAlpha(color, '55'), bottomColor: withAlpha(color, '00'), lineWidth }, pane);
+            else s = chart.addSeries(LineSeries, { ...common, color, lineWidth, lineType: p.style === 'step' ? LineType.WithSteps : LineType.Simple, lineVisible: p.style !== 'dots', pointMarkersVisible: p.style === 'dots', crosshairMarkerVisible: false }, pane);
             entry.series.push(s);
           }
+          if (scaleId) chart.priceScale(scaleId, 0).applyOptions({ scaleMargins: { top: 0.75, bottom: 0.02 }, visible: false });
           if (entry.series[0]) for (const h of r.o.hlines) entry.lines.push(entry.series[0].createPriceLine({ price: h.price, color: h.color, lineStyle: LineStyle.Dashed, lineWidth: 1, axisLabelVisible: false, title: h.title }));
         }
         entry.key = `${r.inst.uid}:${r.inst.lineWidth}:${r.o ? r.o.plots.map((p) => `${p.id}/${p.style}/${p.pane}/${p.color}`).join(',') + '|' + r.o.hlines.map((h) => h.price).join(',') : 'x'}`;
@@ -230,7 +309,7 @@ export function ChartPane({ index, active, onActivate, onEditIndicator, register
         const s = entry.series[k];
         if (!s) return;
         const off = p.offset ?? 0;
-        const data: any[] = [];
+        const data: { time: UTCTimestamp; value?: number; color?: string }[] = [];
         for (let i = 0; i < p.values.length; i++) {
           const j = i + off;
           if (j < 0) continue;
@@ -270,42 +349,44 @@ export function ChartPane({ index, active, onActivate, onEditIndicator, register
     for (const tr of st.trades) {
       const et = bucketStart(tr.entryTime, tf), xt = bucketStart(tr.exitTime, tf);
       const long = tr.side === 'long';
-      if (times.has(et)) out.push({ time: t(et), position: long ? 'belowBar' : 'aboveBar', shape: long ? 'arrowUp' : 'arrowDown', color: long ? COLORS.up : COLORS.down, text: `#${tr.id} ${long ? 'L' : 'S'}` });
-      if (times.has(xt)) out.push({ time: t(xt), position: long ? 'aboveBar' : 'belowBar', shape: 'circle', color: tr.pnl >= 0 ? COLORS.up : COLORS.down, text: `${tr.pnl >= 0 ? '+' : ''}${tr.pnl.toFixed(0)}` });
+      const c = colorsRef.current;
+      if (times.has(et)) out.push({ time: t(et), position: long ? 'belowBar' : 'aboveBar', shape: long ? 'arrowUp' : 'arrowDown', color: long ? c.up : c.down, text: `#${tr.id} ${long ? 'L' : 'S'}` });
+      if (times.has(xt)) out.push({ time: t(xt), position: long ? 'aboveBar' : 'belowBar', shape: 'circle', color: tr.pnl >= 0 ? c.up : c.down, text: `${tr.pnl >= 0 ? '+' : ''}${tr.pnl.toFixed(0)}` });
     }
     const ai = useAiOverlay.getState();
-    if (ai.visible && ai.overlay) out.push(...overlayMarkers(ai.overlay, bars, tf.seconds));
+    if (ai.visible && ai.overlay) out.push(...overlayMarkers(ai.overlay, bars, tf.seconds, ai.layers, aiColors(colorsRef.current)));
     out.sort((a, b) => (a.time as number) - (b.time as number));
     m.setMarkers(out);
   }, [displayBars, tf]);
 
-  useEffect(() => { updateMarkers(); }, [marks.trades, updateMarkers, aiOv.visible, aiOv.overlay]);
+  useEffect(() => { updateMarkers(); }, [marks.trades, updateMarkers, aiVisible, aiOverlay, aiLayers]);
 
-  // AI overlay price lines (levels, liquidity, entry / SL / TP1 / TP2)
+  // AI overlay price lines (levels, liquidity, entry / SL / TP1 / TP2 / TP3), filtered by the enabled layers
   useEffect(() => {
     const s = mainRef.current;
-    if (!s || !aiOv.visible || !aiOv.overlay) return;
-    const lines = addOverlayLines(s, aiOv.overlay);
+    if (!s || !aiVisible || !aiOverlay) return;
+    const lines = addOverlayLines(s, aiOverlay, aiLayers, aiColors(colorsRef.current));
     // Skip cleanup if the chart was already removed (unmount) — touching a disposed chart throws.
     return () => { if (chartRef.current && mainRef.current === s) lines.forEach((l) => s.removePriceLine(l)); };
-  }, [aiOv.visible, aiOv.overlay, chartReady]);
+  }, [aiVisible, aiOverlay, aiLayers, chartReady, theme]);
 
   // Focused backtest trade: SL/TP/entry price lines + scroll to it
   useEffect(() => {
     const s = mainRef.current, chart = chartRef.current;
     if (!s || !chart || !marks.focus) return;
     const f = marks.focus;
+    const c = colorsRef.current;
     const lines = [
-      s.createPriceLine({ price: f.entryPrice, color: '#ececf1', lineStyle: LineStyle.Solid, lineWidth: 1, title: `#${f.id} entry` }),
-      f.sl ? s.createPriceLine({ price: f.sl, color: COLORS.down, lineStyle: LineStyle.Dashed, lineWidth: 1, title: 'SL' }) : null,
-      f.tp ? s.createPriceLine({ price: f.tp, color: COLORS.up, lineStyle: LineStyle.Dashed, lineWidth: 1, title: 'TP' }) : null,
-      s.createPriceLine({ price: f.exitPrice, color: f.pnl >= 0 ? COLORS.up : COLORS.down, lineStyle: LineStyle.Dotted, lineWidth: 1, title: 'exit' }),
+      s.createPriceLine({ price: f.entryPrice, color: c.fg, lineStyle: LineStyle.Solid, lineWidth: 1, title: `#${f.id} entry` }),
+      f.sl ? s.createPriceLine({ price: f.sl, color: c.down, lineStyle: LineStyle.Dashed, lineWidth: 1, title: 'SL' }) : null,
+      f.tp ? s.createPriceLine({ price: f.tp, color: c.up, lineStyle: LineStyle.Dashed, lineWidth: 1, title: 'TP' }) : null,
+      s.createPriceLine({ price: f.exitPrice, color: f.pnl >= 0 ? c.up : c.down, lineStyle: LineStyle.Dotted, lineWidth: 1, title: 'exit' }),
     ].filter(Boolean) as IPriceLine[];
     const bars = barsRef.current;
     const i = bars.findIndex((b) => b.time >= bucketStart(f.entryTime, tf));
     if (i >= 0) chart.timeScale().setVisibleLogicalRange({ from: i - 60, to: i + 60 });
     return () => { if (chartRef.current && mainRef.current === s) lines.forEach((l) => s.removePriceLine(l)); };
-  }, [marks.focus, chartReady, tf, loading]);
+  }, [marks.focus, chartReady, tf, loading, theme]);
 
   // Alert lines on chart
   useEffect(() => {
@@ -314,7 +395,7 @@ export function ChartPane({ index, active, onActivate, onEditIndicator, register
     alertLinesRef.current.forEach((l) => s.removePriceLine(l));
     alertLinesRef.current = alerts
       .filter((a) => a.kind === 'price' && a.active && a.price != null)
-      .map((a) => s.createPriceLine({ price: a.price!, color: '#ff9f43', lineStyle: LineStyle.LargeDashed, lineWidth: 1, title: `⏰ ${a.condition === 'above' ? '↑' : a.condition === 'below' ? '↓' : '↕'}` }));
+      .map((a) => s.createPriceLine({ price: a.price!, color: colorsRef.current.alert, lineStyle: LineStyle.LargeDashed, lineWidth: 1, title: `⏰ ${a.condition === 'above' ? '↑' : a.condition === 'below' ? '↓' : '↕'}` }));
   }, [alerts, chartReady]);
 
   // ---------- data loading + live updates ----------
@@ -322,17 +403,20 @@ export function ChartPane({ index, active, onActivate, onEditIndicator, register
     let cancelled = false;
     setLoading(true);
     setError(null);
+    setEmpty(false);
     setReplay((r) => ({ ...r, mode: 'off', playing: false }));
     barsRef.current = [];
-    if (!source) {
+    if (!source || !feed.hasCandles) {
+      // No source, or a quote-only source: show an explicit state instead of simulated candles.
       setLoading(false);
-      setError('No market data source connected.');
+      if (!source) setError('No market data source connected.');
       mainRef.current?.setData([]);
       return;
     }
     feed.load(cfg.tf, 1500).then((bars) => {
       if (cancelled) return;
       barsRef.current = bars;
+      setEmpty(bars.length === 0);
       applyMain();
       const n = bars.length;
       chartRef.current?.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 160), to: n + 6 });
@@ -388,19 +472,24 @@ export function ChartPane({ index, active, onActivate, onEditIndicator, register
       chartRef.current?.timeScale().unsubscribeVisibleLogicalRangeChange(onRange as any);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cfg.tf, generation, source]);
+  }, [cfg.tf, generation, source, retry]);
 
   useEffect(() => { applyMain(); runIndicators(); }, [isHA]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // ask line from MT5 ticks
-  useEffect(() => useFeed.subscribe((st) => {
+  // Ask line: only when the provider genuinely supplies bid/ask (spot feeds don't — then no line at all).
+  useEffect(() => {
     const s = mainRef.current;
-    if (!s || replayRef.current.mode === 'on') return;
-    const ask = st.tick?.ask;
-    if (ask == null) return;
-    if (!askLineRef.current) askLineRef.current = s.createPriceLine({ price: ask, color: '#2f9bff', lineStyle: LineStyle.Dotted, lineWidth: 1, title: 'Ask', axisLabelVisible: true });
-    else askLineRef.current.applyOptions({ price: ask });
-  }), [chartReady]);
+    if (!s) return;
+    const drop = () => { if (askLineRef.current && chartRef.current && mainRef.current === s) s.removePriceLine(askLineRef.current); askLineRef.current = null; };
+    const sync = (ask: number | undefined) => {
+      if (ask == null || !Number.isFinite(ask) || replayRef.current.mode === 'on') { drop(); return; }
+      if (!askLineRef.current) askLineRef.current = s.createPriceLine({ price: ask, color: colorsRef.current.info, lineStyle: LineStyle.Dotted, lineWidth: 1, title: 'Ask', axisLabelVisible: true });
+      else askLineRef.current.applyOptions({ price: ask });
+    };
+    sync(useFeed.getState().tick?.ask);
+    const unsub = useFeed.subscribe((st) => sync(st.tick?.ask));
+    return () => { unsub(); drop(); };
+  }, [chartReady]);
 
   // ---------- replay ----------
   useEffect(() => {
@@ -453,8 +542,12 @@ export function ChartPane({ index, active, onActivate, onEditIndicator, register
   const toggleInd = (inst: IndicatorInstance) => updateChart(index, { indicators: cfg.indicators.map((i) => (i.uid === inst.uid ? { ...i, visible: !i.visible } : i)) });
   const removeInd = (inst: IndicatorInstance) => updateChart(index, { indicators: cfg.indicators.filter((i) => i.uid !== inst.uid) });
 
+  const quoteOnly = !!source && !feed.hasCandles;
+  const up = chg >= 0;
+  const tone = up ? 'text-up' : 'text-down';
+
   return (
-    <div className={`relative h-full w-full overflow-hidden ${active ? 'ring-1 ring-gold-600/50' : ''}`} onPointerDownCapture={onActivate}>
+    <div className={`relative h-full w-full overflow-hidden bg-ink-950 ${active ? 'ring-1 ring-inset ring-gold-500/40' : ''}`} onPointerDownCapture={onActivate}>
       <div ref={containerRef} className="absolute inset-0" />
       {chartReady && (
         <DrawingLayer
@@ -468,73 +561,102 @@ export function ChartPane({ index, active, onActivate, onEditIndicator, register
           onAlert={(price) => createPriceAlert(price, barsRef.current[barsRef.current.length - 1]?.close)}
         />
       )}
-      {chartReady && aiOv.visible && aiOv.overlay && (
-        <AiZones chart={chartReady.chart} series={chartReady.series} getBars={displayBars} tfSeconds={tf.seconds} overlay={aiOv.overlay} />
+      {chartReady && aiVisible && aiOverlay && (
+        <AiZones chart={chartReady.chart} series={chartReady.series} getBars={displayBars} tfSeconds={tf.seconds} overlay={aiOverlay} layers={aiLayers} />
       )}
 
-      {/* Legend */}
-      <div className="pointer-events-none absolute left-2 top-1.5 z-20 max-w-[calc(100%-80px)] select-none text-[11px] leading-5">
-        <div className="flex flex-wrap items-center gap-x-2 font-mono">
-          <span className="font-sans font-semibold text-ink-100">{source === 'twelvedata' ? 'XAU/USD' : 'XAUUSD'} · {tf.label}</span>
-          {replay.mode === 'on' && <span className="rounded bg-gold-500/20 px-1 text-gold-300">REPLAY</span>}
+      {/* Legend: symbol, OHLC of the hovered (or last) candle, indicator values */}
+      <div className="pointer-events-none absolute left-2 top-1.5 z-20 max-w-[calc(100%-72px)] select-none text-[11px] leading-5">
+        <div className="flex flex-wrap items-center gap-x-2 font-mono tabular-nums">
+          <span className="flex items-center gap-1.5 font-sans">
+            <span className="font-semibold tracking-wide text-ink-100">XAU/USD</span>
+            <span className="rounded bg-white/[0.06] px-1 text-[10px] font-semibold text-gold-300">{cfg.tf.startsWith('C') ? tf.label : cfg.tf}</span>
+            {source && <span className="hidden text-[10px] text-ink-400 sm:inline">{providerLabel(source)}</span>}
+          </span>
+          {replay.mode === 'on' && <span className="rounded bg-gold-500/20 px-1 font-sans text-[10px] font-semibold text-gold-300">REPLAY</span>}
           {lb && (
             <>
-              <span className="text-ink-400">{fmtDateTime(lb.time, tz)}</span>
-              <span>O <b className={chg >= 0 ? 'text-up' : 'text-down'}>{num(lb.open, digits)}</b></span>
-              <span>H <b className={chg >= 0 ? 'text-up' : 'text-down'}>{num(lb.high, digits)}</b></span>
-              <span>L <b className={chg >= 0 ? 'text-up' : 'text-down'}>{num(lb.low, digits)}</b></span>
-              <span>C <b className={chg >= 0 ? 'text-up' : 'text-down'}>{num(lb.close, digits)}</b></span>
-              <span className={chg >= 0 ? 'text-up' : 'text-down'}>{chg >= 0 ? '+' : ''}{num(chg, digits)} ({prev ? ((chg / prev.close) * 100).toFixed(2) : '0.00'}%)</span>
-              {lb.volume != null && <span className="text-ink-400">Vol {lb.volume}</span>}
+              <span className="hidden text-ink-400 sm:inline">{fmtDateTime(lb.time, tz)}</span>
+              <span className="text-ink-400">O<b className={`ml-0.5 font-medium ${tone}`}>{num(lb.open, digits)}</b></span>
+              <span className="text-ink-400">H<b className={`ml-0.5 font-medium ${tone}`}>{num(lb.high, digits)}</b></span>
+              <span className="text-ink-400">L<b className={`ml-0.5 font-medium ${tone}`}>{num(lb.low, digits)}</b></span>
+              <span className="text-ink-400">C<b className={`ml-0.5 font-medium ${tone}`}>{num(lb.close, digits)}</b></span>
+              <span className={tone}>{up ? '+' : ''}{num(chg, digits)} ({prev ? ((chg / prev.close) * 100).toFixed(2) : '0.00'}%)</span>
+              {lb.volume != null && <span className="text-ink-400">Vol <b className="font-medium text-ink-200">{lb.volume}</b></span>}
             </>
           )}
         </div>
         {cfg.indicators.map((inst) => {
           const meta = indicatorMeta(inst.type);
           const o = outputsRef.current.get(inst.uid);
+          const note = inst.visible ? o?.notes?.[0] : undefined;
           return (
-            <div key={inst.uid} className="pointer-events-auto group flex items-center gap-1.5 text-ink-300">
-              <span className={inst.visible ? '' : 'opacity-40'}>{meta.shortName} {meta.inputs.filter((i) => i.type === 'int' || i.type === 'float').map((i) => inst.params[i.id]).join(' ')}</span>
-              {inst.visible && o?.plots.slice(0, 4).map((p) => {
+            <div key={inst.uid} className="pointer-events-auto group flex flex-wrap items-center gap-x-1.5 text-ink-300">
+              <span className={inst.visible ? '' : 'opacity-40'}>{meta.shortName} <span className="text-ink-400">{meta.inputs.filter((i) => i.type === 'int' || i.type === 'float').map((i) => inst.params[i.id]).join(' ')}</span></span>
+              {inst.visible && !note && o?.plots.slice(0, 4).map((p) => {
                 const v = p.values[li - (p.offset ?? 0)];
-                return <span key={p.id} className="font-mono" style={{ color: inst.colors[p.id] ?? p.color }}>{Number.isFinite(v) ? num(v, p.pane === 'overlay' ? digits : 2) : '—'}</span>;
+                return <span key={p.id} className="font-mono tabular-nums" style={{ color: inst.colors[p.id] ?? p.color }}>{Number.isFinite(v) ? num(v, p.pane === 'overlay' ? digits : 2) : '—'}</span>;
               })}
+              {note && <span className="flex items-center gap-1 text-ink-400" title={note}><Info size={11} />{note}</span>}
               {indErrors[inst.uid] && <span className="text-down" title={indErrors[inst.uid]}>error: {indErrors[inst.uid].slice(0, 60)}</span>}
-              <span className="flex gap-1 opacity-60 group-hover:opacity-100 sm:opacity-0">
-                <button className="hover:text-gold-300" title={inst.visible ? 'Hide' : 'Show'} onClick={() => toggleInd(inst)}>{inst.visible ? <Eye size={12} /> : <EyeOff size={12} />}</button>
-                <button className="hover:text-gold-300" title="Settings" onClick={() => onEditIndicator(index, inst.uid)}><Settings2 size={12} /></button>
-                <button className="hover:text-down" title="Remove" onClick={() => removeInd(inst)}><X size={12} /></button>
+              <span className="flex gap-1 opacity-70 group-hover:opacity-100 md:opacity-0">
+                <button className="flex h-6 w-6 items-center justify-center rounded hover:bg-white/[0.06] hover:text-gold-300" title={inst.visible ? 'Hide' : 'Show'} aria-label={inst.visible ? 'Hide indicator' : 'Show indicator'} onClick={() => toggleInd(inst)}>{inst.visible ? <Eye size={12} /> : <EyeOff size={12} />}</button>
+                <button className="flex h-6 w-6 items-center justify-center rounded hover:bg-white/[0.06] hover:text-gold-300" title="Settings" aria-label="Indicator settings" onClick={() => onEditIndicator(index, inst.uid)}><Settings2 size={12} /></button>
+                <button className="flex h-6 w-6 items-center justify-center rounded hover:bg-white/[0.06] hover:text-down" title="Remove" aria-label="Remove indicator" onClick={() => removeInd(inst)}><X size={12} /></button>
               </span>
             </div>
           );
         })}
-        {aiOv.visible && aiOv.report && (
+        {aiVisible && aiReport && (
           <div className="pointer-events-auto flex items-center gap-1.5 text-ink-300">
-            <span className="text-gold-300">AI: {aiOv.report.decision}{aiOv.report.strategyName ? ` · ${aiOv.report.strategyName}` : ''} · score {aiOv.report.score.total}</span>
-            <button className="hover:text-down" title="Hide AI overlay" onClick={() => useAiOverlay.getState().setVisible(false)}><X size={12} /></button>
+            <span className={`rounded px-1 text-[10px] font-semibold ${aiReport.decision === 'BUY' ? 'bg-up/15 text-up' : aiReport.decision === 'SELL' ? 'bg-down/15 text-down' : 'bg-white/[0.06] text-ink-200'}`}>AI {aiReport.decision}</span>
+            <span className="truncate text-ink-300">{aiReport.strategyName ? `${aiReport.strategyName} · ` : ''}score {aiReport.score.total}</span>
+            <button className="hover:text-down" title="Hide AI overlay" aria-label="Hide AI overlay" onClick={() => useAiOverlay.getState().setVisible(false)}><X size={12} /></button>
           </div>
         )}
         {marks.trades.length > 0 && (
           <div className="pointer-events-auto flex items-center gap-1.5 text-ink-300">
             <span className="text-gold-300">Backtest: {marks.label} ({marks.trades.length} trades)</span>
-            <button className="hover:text-down" onClick={() => useChartMarks.getState().clear()}><X size={12} /></button>
+            <button className="hover:text-down" aria-label="Clear backtest marks" onClick={() => useChartMarks.getState().clear()}><X size={12} /></button>
           </div>
         )}
       </div>
 
-      {loading && <div className="absolute inset-0 z-20 flex items-center justify-center bg-ink-950/40"><Loader2 className="animate-spin text-gold-400" /></div>}
-      {error && !loading && (
+      {loading && (
+        <div className="absolute inset-0 z-20 flex items-center justify-center bg-ink-950/50 backdrop-blur-[1px]">
+          <div className="flex items-center gap-2 rounded-full border border-white/[0.08] bg-ink-850/90 px-3 py-1.5 text-xs text-ink-300 shadow-pop"><Loader2 size={14} className="animate-spin text-gold-400" /> Loading {tf.label} candles…</div>
+        </div>
+      )}
+      {!loading && (quoteOnly || error || empty) && (
         <div className="absolute inset-0 z-20 flex items-center justify-center p-6 text-center">
-          <div className="max-w-sm rounded-lg border border-ink-700 bg-ink-850 p-4 text-sm text-ink-200">
-            <p className="mb-1 font-semibold text-down">Chart data unavailable</p>
-            <p className="text-ink-300">{error}</p>
-            <p className="mt-2 text-xs text-ink-400">No candles are shown rather than simulated ones. Configure a data feed in Settings.</p>
+          <div className="max-w-sm rounded-2xl border border-white/[0.08] bg-ink-850/95 p-5 text-sm text-ink-200 shadow-pop">
+            <CloudOff size={22} className="mx-auto mb-2 text-ink-400" />
+            {quoteOnly ? (
+              <>
+                <p className="mb-1 font-semibold text-ink-100">No candles from this source</p>
+                <p className="text-ink-300">{providerLabel(source)} provides quotes only — configure Twelve Data or Pyth for candles.</p>
+                <p className="mt-2 text-xs text-ink-400">The live quote is still shown in the price ticker. Settings → Market data.</p>
+              </>
+            ) : error ? (
+              <>
+                <p className="mb-1 font-semibold text-down">Chart data unavailable</p>
+                <p className="text-ink-300">{error}</p>
+                <p className="mt-2 text-xs text-ink-400">No candles are shown rather than simulated ones.</p>
+                {source && <button className="btn mt-3 h-10" onClick={() => setRetry((x) => x + 1)}><RefreshCw size={14} /> Retry</button>}
+              </>
+            ) : (
+              <>
+                <p className="mb-1 font-semibold text-ink-100">No candles for {tf.label}</p>
+                <p className="text-ink-300">{providerLabel(source)} returned no history for this timeframe.</p>
+                <button className="btn mt-3 h-10" onClick={() => setRetry((x) => x + 1)}><RefreshCw size={14} /> Retry</button>
+              </>
+            )}
           </div>
         </div>
       )}
 
       {replay.mode === 'pick' && (
-        <div className="animate-in absolute inset-x-3 top-12 z-30 mx-auto flex max-w-sm items-center gap-3 rounded-2xl bg-gold-500 px-4 py-3 text-sm font-medium text-ink-950 shadow-2xl">
+        <div className="animate-in absolute inset-x-3 top-12 z-30 mx-auto flex max-w-sm items-center gap-3 rounded-2xl bg-gold-500 px-4 py-3 text-sm font-medium text-obsidian shadow-2xl">
           <span className="flex-1">Tap the candle where replay should start</span>
           <button className="rounded-lg bg-ink-950/15 px-3 py-1.5 text-xs font-semibold" onClick={() => setReplay((r) => ({ ...r, mode: 'off' }))}>Cancel</button>
         </div>
@@ -568,7 +690,7 @@ function ReplayBar(p: { playing: boolean; speed: number; label: string; canBack:
     <div className="animate-in absolute inset-x-2 bottom-3 z-30 mx-auto max-w-md rounded-2xl border border-white/10 bg-ink-850/95 p-2.5 shadow-2xl backdrop-blur-xl">
       <div className="flex items-center gap-2">
         <button className={btn} disabled={!p.canBack} onClick={() => p.onStep(-step)} title={`Back ${step} candles`}><ChevronsLeft size={18} />{step}</button>
-        <button className="flex h-10 w-12 shrink-0 items-center justify-center rounded-xl bg-gold-500 text-ink-950 transition-all active:scale-95" onClick={p.onTogglePlay} title={p.playing ? 'Pause' : 'Play'}>{p.playing ? <Pause size={18} /> : <Play size={18} />}</button>
+        <button className="flex h-10 w-12 shrink-0 items-center justify-center rounded-xl bg-gold-500 text-obsidian transition-all active:scale-95" onClick={p.onTogglePlay} title={p.playing ? 'Pause' : 'Play'}>{p.playing ? <Pause size={18} /> : <Play size={18} />}</button>
         <button className={btn} disabled={!p.canForward} onClick={() => p.onStep(step)} title={`Forward ${step} candles`}>{step}<ChevronsRight size={18} /></button>
         <div className="ml-auto flex items-center gap-1">
           <select className="h-10 rounded-xl bg-white/[0.06] px-2 text-xs text-ink-200 outline-none" value={p.speed} onChange={(e) => p.onSpeed(Number(e.target.value))} title="Play speed">

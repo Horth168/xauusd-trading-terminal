@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { getOne, newId, saveDoc } from '../../lib/db';
 
 export type ToolId =
-  | 'cursor' | 'trend' | 'hline' | 'vline' | 'ray' | 'extended' | 'channel' | 'regression'
+  | 'cursor' | 'trend' | 'hline' | 'zone' | 'vline' | 'ray' | 'extended' | 'channel' | 'regression'
   | 'fib' | 'fibext' | 'fibchannel' | 'fibfan'
   | 'rect' | 'circle' | 'triangle' | 'brush' | 'text' | 'pricerange' | 'daterange'
   | 'long' | 'short' | 'entry' | 'stoploss' | 'takeprofit' | 'alert';
@@ -33,29 +33,30 @@ export interface ToolSpec {
 
 export const TOOLS: ToolSpec[] = [
   { id: 'cursor', label: 'Cursor', group: 'Cursor', points: 0, color: '' },
-  { id: 'trend', label: 'Trend Line', group: 'Lines', points: 2, color: '#e8c25a' },
+  { id: 'trend', label: 'Trend Line', group: 'Lines', points: 2, color: '#D6B66D' },
   { id: 'hline', label: 'Horizontal Line', group: 'Lines', points: 1, color: '#6b8afd' },
+  { id: 'zone', label: 'Support / Resistance Zone', group: 'Lines', points: 2, color: '#D6B66D' },
   { id: 'vline', label: 'Vertical Line', group: 'Lines', points: 1, color: '#6b8afd' },
-  { id: 'ray', label: 'Ray', group: 'Lines', points: 2, color: '#e8c25a' },
-  { id: 'extended', label: 'Extended Line', group: 'Lines', points: 2, color: '#e8c25a' },
+  { id: 'ray', label: 'Ray', group: 'Lines', points: 2, color: '#D6B66D' },
+  { id: 'extended', label: 'Extended Line', group: 'Lines', points: 2, color: '#D6B66D' },
   { id: 'channel', label: 'Parallel Channel', group: 'Lines', points: 3, color: '#2f9bff' },
   { id: 'regression', label: 'Regression Trend', group: 'Lines', points: 2, color: '#c678dd' },
-  { id: 'fib', label: 'Fib Retracement', group: 'Fibonacci', points: 2, color: '#e8c25a' },
-  { id: 'fibext', label: 'Trend-Based Fib Extension', group: 'Fibonacci', points: 3, color: '#e8c25a' },
-  { id: 'fibchannel', label: 'Fib Channel', group: 'Fibonacci', points: 3, color: '#e8c25a' },
-  { id: 'fibfan', label: 'Fib Speed Fan', group: 'Fibonacci', points: 2, color: '#e8c25a' },
+  { id: 'fib', label: 'Fib Retracement', group: 'Fibonacci', points: 2, color: '#D6B66D' },
+  { id: 'fibext', label: 'Trend-Based Fib Extension', group: 'Fibonacci', points: 3, color: '#D6B66D' },
+  { id: 'fibchannel', label: 'Fib Channel', group: 'Fibonacci', points: 3, color: '#D6B66D' },
+  { id: 'fibfan', label: 'Fib Speed Fan', group: 'Fibonacci', points: 2, color: '#D6B66D' },
   { id: 'rect', label: 'Rectangle', group: 'Shapes', points: 2, color: '#6b8afd' },
   { id: 'circle', label: 'Circle', group: 'Shapes', points: 2, color: '#6b8afd' },
   { id: 'triangle', label: 'Triangle', group: 'Shapes', points: 3, color: '#6b8afd' },
-  { id: 'brush', label: 'Brush', group: 'Shapes', points: 0, color: '#f3d98b' },
-  { id: 'text', label: 'Text', group: 'Shapes', points: 1, color: '#ececf1' },
+  { id: 'brush', label: 'Brush', group: 'Shapes', points: 0, color: '#F0DDAA' },
+  { id: 'text', label: 'Text', group: 'Shapes', points: 1, color: '#D6B66D' },
   { id: 'pricerange', label: 'Price Range', group: 'Shapes', points: 2, color: '#2f9bff' },
   { id: 'daterange', label: 'Date Range', group: 'Shapes', points: 2, color: '#2f9bff' },
-  { id: 'long', label: 'Long Position', group: 'Trading', points: 2, color: '#22b07d' },
-  { id: 'short', label: 'Short Position', group: 'Trading', points: 2, color: '#e5484d' },
-  { id: 'entry', label: 'Entry Price', group: 'Trading', points: 1, color: '#e8c25a' },
-  { id: 'stoploss', label: 'Stop Loss', group: 'Trading', points: 1, color: '#e5484d' },
-  { id: 'takeprofit', label: 'Take Profit', group: 'Trading', points: 1, color: '#22b07d' },
+  { id: 'long', label: 'Long Position', group: 'Trading', points: 2, color: '#24B68A' },
+  { id: 'short', label: 'Short Position', group: 'Trading', points: 2, color: '#E45D68' },
+  { id: 'entry', label: 'Entry Price', group: 'Trading', points: 1, color: '#D6B66D' },
+  { id: 'stoploss', label: 'Stop Loss', group: 'Trading', points: 1, color: '#E45D68' },
+  { id: 'takeprofit', label: 'Take Profit', group: 'Trading', points: 1, color: '#24B68A' },
   { id: 'alert', label: 'Price Alert', group: 'Trading', points: 1, color: '#ff9f43' },
 ];
 

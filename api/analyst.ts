@@ -11,7 +11,8 @@ Rules:
 - Use ONLY the JSON analysis report and signal history provided. Never invent prices, indicator values, news, order flow or institutional activity.
 - If the report does not contain what is needed, say so plainly.
 - Never instruct the user to place, modify or close a trade automatically. You may describe what the rules require before a BUY or SELL.
-- The evidence score is a rule-based checklist, not a probability. Do not promise outcomes.
+- The evidence (confidence) score is a rule-based checklist, NOT a win probability. Do not promise outcomes.
+- Plans may include TP3/rr3; quote them only when present in the report.
 - Answer in clear, short paragraphs or bullet points. Quote prices exactly as given in the report.
 - Always end with a "Data" line: data source, market timestamp (UTC), timeframe, and one limitation.`;
 

@@ -9,6 +9,7 @@
  *   input.int(label, def, {min,max,step}) input.float(...) input.bool(label, def)
  *   input.string(label, def) input.select(label, def, options[]) input.color(label, def)
  *   ta.sma/ema/rma/wma/stdev/highest/lowest/change/atr/rsi/macd/stoch/cci/adx/bollinger/vwap/supertrend/
+ *      donchian(len)/pivots('D'|'W')/fibRetracement(lookback)/hasVolume()/
  *      crossover(a,b,i)/crossunder(a,b,i)/crossoverSeries/crossunderSeries ...
  *   plot(series, title, { color, lineWidth, style: 'line'|'histogram'|'area'|'step'|'dots', pane: 'overlay'|'separate', colors })
  *   hline(price, title, { color })
@@ -78,6 +79,10 @@ export function runScript(code: string, bars: Bar[], params: Record<string, any>
       adx: (len: number) => ta.adx(bars, len),
       supertrend: (len: number, mult: number) => ta.supertrend(bars, len, mult),
       vwap: (anchorOffsetSec = 0) => ta.vwap(bars, anchorOffsetSec),
+      hasVolume: () => ta.hasVolume(bars),
+      donchian: (len: number) => ta.donchian(bars, len),
+      pivots: (period: 'D' | 'W' = 'D', anchorOffsetSec = 0) => ta.pivots(bars, period, anchorOffsetSec),
+      fibRetracement: (lookback: number, ratios?: number[]) => ta.fibRetracement(bars, lookback, ratios),
       ichimoku: (conv = 9, base = 26, spanB = 52, disp = 26) => ta.ichimoku(bars, conv, base, spanB, disp),
       heikinAshi: () => ta.heikinAshi(bars),
     },
@@ -108,6 +113,7 @@ export function runScript(code: string, bars: Bar[], params: Record<string, any>
     sell: (i: number, text = 'Sell') => { if (i >= 0 && i < n) { out.signals.short[i] = true; out.markers.push({ index: i, position: 'aboveBar', shape: 'arrowDown', color: '#e5484d', text }); } },
     marker: (i: number, o: any = {}) => { if (i >= 0 && i < n) out.markers.push({ index: i, position: o.position ?? 'aboveBar', shape: o.shape ?? 'circle', color: o.color ?? '#e8c25a', text: o.text }); },
     alert: (i: number, message: string) => out.alerts.push({ index: i, message }),
+    note: (message: string) => { (out.notes ??= []).push(String(message).slice(0, 120)); },
     nz: (x: number, r = 0) => (Number.isFinite(x) ? x : r),
     na: (x: number) => !Number.isFinite(x),
     log: (...a: any[]) => logs.push(a.map((x) => (typeof x === 'object' ? JSON.stringify(x) : String(x))).join(' ')),

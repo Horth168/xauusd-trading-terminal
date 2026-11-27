@@ -1,12 +1,12 @@
 import { useMemo, useState } from 'react';
-import { Code2, Plus, Save, Trash2 } from 'lucide-react';
+import { Code2, CopyPlus, Plus, RotateCcw, Save, Trash2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { Field, Modal } from '../components/ui';
 import { BUILTINS, defaultParams } from '../indicators/builtins';
-import { indicatorMeta, useScripts } from '../indicators/registry';
+import { indicatorMeta, paneOverride, useScripts } from '../indicators/registry';
 import { useSettings, type IndicatorInstance } from '../store/settings';
 import { newId } from '../lib/db';
-import type { InputDef } from '../indicators/types';
+import { PANE_PARAM, type InputDef } from '../indicators/types';
 
 export function AddIndicatorDialog({ open, onClose, chartIndex }: { open: boolean; onClose: () => void; chartIndex: number }) {
   const [q, setQ] = useState('');
@@ -69,11 +69,15 @@ export function AddIndicatorDialog({ open, onClose, chartIndex }: { open: boolea
             <div className="mt-2 space-y-1">
               {indicatorTemplates.map((t) => (
                 <div key={t.id} className="flex items-center justify-between rounded-md bg-ink-800 px-2 py-1 text-xs">
-                  <button className="text-left text-ink-100 hover:text-gold-300" onClick={() => updateChart(chartIndex, { indicators: t.indicators.map((i) => ({ ...i, uid: newId() })) })}>{t.name} <span className="text-ink-400">({t.indicators.length})</span></button>
-                  <button className="text-ink-400 hover:text-down" onClick={() => set({ indicatorTemplates: indicatorTemplates.filter((x) => x.id !== t.id) })}><Trash2 size={12} /></button>
+                  <button className="min-w-0 flex-1 truncate text-left text-ink-100 hover:text-gold-300" title="Replace this chart's indicators with the template" onClick={() => updateChart(chartIndex, { indicators: t.indicators.map((i) => ({ ...i, uid: newId() })) })}>{t.name} <span className="text-ink-400">({t.indicators.length})</span></button>
+                  <span className="flex shrink-0 items-center gap-1">
+                    <button className="flex h-7 w-7 items-center justify-center rounded text-ink-400 hover:bg-ink-700 hover:text-gold-300" title="Add the template's indicators to this chart" aria-label={`Add ${t.name} to chart`} onClick={() => updateChart(chartIndex, { indicators: [...cfg.indicators, ...t.indicators.map((i) => ({ ...i, uid: newId() }))] })}><CopyPlus size={12} /></button>
+                    <button className="flex h-7 w-7 items-center justify-center rounded text-ink-400 hover:bg-ink-700 hover:text-down" title="Delete template" aria-label={`Delete ${t.name}`} onClick={() => set({ indicatorTemplates: indicatorTemplates.filter((x) => x.id !== t.id) })}><Trash2 size={12} /></button>
+                  </span>
                 </div>
               ))}
-              {!indicatorTemplates.length && <p className="text-[11px] text-ink-400">Save a set of indicators to re-apply it on any chart.</p>}
+              {!indicatorTemplates.length && <p className="text-[11px] text-ink-400">Save a set of indicators (with their settings, colours and panes) to re-apply it on any chart.</p>}
+              {indicatorTemplates.length > 0 && <p className="text-[11px] text-ink-400">Tap a name to replace this chart's indicators, or + to add them.</p>}
             </div>
           </div>
         </div>
@@ -108,7 +112,15 @@ export function EditIndicatorDialog({ target, onClose }: { target: { chart: numb
         <Field label="Line width">
           <select className="input" value={inst.lineWidth} onChange={(e) => patch({ lineWidth: Number(e.target.value) })}>{[1, 2, 3, 4].map((w) => <option key={w}>{w}</option>)}</select>
         </Field>
+        <Field label="Draw on">
+          <select className="input" value={paneOverride(inst)} onChange={(e) => patch({ params: { ...inst.params, [PANE_PARAM]: e.target.value } })}>
+            <option value="auto">Default ({meta.overlay ? 'price chart' : 'own pane'})</option>
+            <option value="overlay">Price chart (overlay)</option>
+            <option value="separate">Separate pane</option>
+          </select>
+        </Field>
       </div>
+      <button className="mt-3 inline-flex items-center gap-1.5 text-xs text-ink-400 hover:text-gold-300" onClick={() => patch({ params: Object.fromEntries(meta.inputs.map((i) => [i.id, i.default])), colors: {}, lineWidth: 2 })}><RotateCcw size={12} /> Reset to defaults</button>
       {colorKeys.length > 0 && (
         <div className="mt-4">
           <h3 className="label">Colors</h3>

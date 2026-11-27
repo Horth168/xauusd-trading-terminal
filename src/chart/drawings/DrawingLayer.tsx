@@ -4,6 +4,7 @@ import type { Bar } from '../../market/types';
 import { FIB_EXT_LEVELS, FIB_LEVELS, TOOL_MAP, useDrawings, type Drawing, type Point } from './model';
 import { useSettings } from '../../store/settings';
 import { num } from '../../lib/format';
+import { token, useResolvedTheme } from '../../store/theme';
 
 interface Props {
   chart: IChartApi;
@@ -78,7 +79,8 @@ export function DrawingLayer({ chart, series, getBars, tfSeconds, digits, contra
   const svgRef = useRef<SVGSVGElement>(null);
   const [, force] = useState(0);
   const { items, tool, selected, setTool, select, commit, setLive, add, remove, undo, redo, stayInTool } = useDrawings();
-  const { magnet, drawingsVisible } = useSettings();
+  const magnet = useSettings((s) => s.magnet);
+  const drawingsVisible = useSettings((s) => s.drawingsVisible);
   const [placing, setPlacing] = useState<Point[] | null>(null);
   const [hover, setHover] = useState<Point | null>(null);
   const drag = useRef<{ id: string; anchor: number | 'all'; start: Point; before: Drawing[]; startL: number } | null>(null);
@@ -88,6 +90,10 @@ export function DrawingLayer({ chart, series, getBars, tfSeconds, digits, contra
   const dragHandlers = useRef<{ move: (e: PointerEvent) => void; end: () => void }>({ move: () => {}, end: () => {} });
 
   const mapper = new Mapper(chart, series, getBars(), tfSeconds);
+  // Theme-aware colours (resolved to literal rgb() so screenshots serialise correctly).
+  const theme = useResolvedTheme((s) => s.theme);
+  const C = { bg: token('ink-950'), fg: token('ink-100'), up: token('up'), down: token('down') };
+  void theme;
 
   // Re-render whenever the visible mapping changes (scroll, zoom, autoscale, resize).
   useEffect(() => {
@@ -252,6 +258,15 @@ export function DrawingLayer({ chart, series, getBars, tfSeconds, digits, contra
         break;
       }
       case 'vline': els.push(lineEl(X(0), 0, X(0), H, 'l')); break;
+      case 'zone': {
+        // Horizontal price band from the first anchor's time to the right edge (support / resistance area).
+        const top = Math.max(pts[0].price, pts[pts.length - 1].price), bottom = Math.min(pts[0].price, pts[pts.length - 1].price);
+        const x0 = Math.max(0, Math.min(X(0), X(pts.length - 1))), yT = mapper.y(top), yB = mapper.y(bottom);
+        els.push(<rect key="z" x={x0} y={yT} width={Math.max(0, W - x0)} height={Math.max(1, yB - yT)} fill={d.color} fillOpacity={d.fill} stroke="none" {...hit} />);
+        els.push(lineEl(x0, yT, W, yT, 'zt'), lineEl(x0, yB, W, yB, 'zb'));
+        els.push(label(W - 70, yT - 4, `${d.text ? d.text + ' ' : ''}${fmtP(bottom)} – ${fmtP(top)}`, 't', 'end'));
+        break;
+      }
       case 'channel': {
         const off = pts.length > 2 ? Y(2) - (Y(0) + ((Y(1) - Y(0)) * (X(2) - X(0))) / (X(1) - X(0) || 1)) : 0;
         els.push(<polygon key="f" points={`${X(0)},${Y(0)} ${X(1)},${Y(1)} ${X(1)},${Y(1) + off} ${X(0)},${Y(0) + off}`} fill={d.color} fillOpacity={d.fill} stroke="none" {...hit} />);
@@ -360,13 +375,13 @@ export function DrawingLayer({ chart, series, getBars, tfSeconds, digits, contra
         const risk = Math.abs(e.price - s.price), reward = Math.abs(t.price - e.price);
         const lots = d.lots ?? 0.1;
         const rr = risk ? reward / risk : 0;
-        els.push(<rect key="tp" x={x0} y={Math.min(Y(0), Y(2))} width={x1 - x0} height={Math.abs(Y(2) - Y(0))} fill="#22b07d" fillOpacity={0.18} stroke="#22b07d" strokeOpacity={0.5} {...hit} />);
-        els.push(<rect key="sl" x={x0} y={Math.min(Y(0), Y(1))} width={x1 - x0} height={Math.abs(Y(1) - Y(0))} fill="#e5484d" fillOpacity={0.18} stroke="#e5484d" strokeOpacity={0.5} {...hit} />);
-        els.push(<line key="e" x1={x0} y1={Y(0)} x2={x1} y2={Y(0)} stroke="#ececf1" strokeWidth={1} />);
+        els.push(<rect key="tp" x={x0} y={Math.min(Y(0), Y(2))} width={x1 - x0} height={Math.abs(Y(2) - Y(0))} fill={C.up} fillOpacity={0.18} stroke={C.up} strokeOpacity={0.5} {...hit} />);
+        els.push(<rect key="sl" x={x0} y={Math.min(Y(0), Y(1))} width={x1 - x0} height={Math.abs(Y(1) - Y(0))} fill={C.down} fillOpacity={0.18} stroke={C.down} strokeOpacity={0.5} {...hit} />);
+        els.push(<line key="e" x1={x0} y1={Y(0)} x2={x1} y2={Y(0)} stroke={C.fg} strokeWidth={1} />);
         const lx = (x0 + x1) / 2;
-        els.push(label(lx, Y(2) + (Y(2) < Y(0) ? -6 : 14), `TP ${fmtP(t.price)} · +$${num(reward * lots * contractSize)} · ${num(reward, digits)}`, 'tpl', 'middle', '#22b07d'));
-        els.push(label(lx, Y(1) + (Y(1) > Y(0) ? 14 : -6), `SL ${fmtP(s.price)} · -$${num(risk * lots * contractSize)} · ${num(risk, digits)}`, 'sll', 'middle', '#e5484d'));
-        els.push(label(lx, Y(0) - 4, `${d.type === 'long' ? 'LONG' : 'SHORT'} ${fmtP(e.price)} · ${lots} lot · R:R ${rr.toFixed(2)}`, 'el', 'middle', '#ececf1'));
+        els.push(label(lx, Y(2) + (Y(2) < Y(0) ? -6 : 14), `TP ${fmtP(t.price)} · +$${num(reward * lots * contractSize)} · ${num(reward, digits)}`, 'tpl', 'middle', C.up));
+        els.push(label(lx, Y(1) + (Y(1) > Y(0) ? 14 : -6), `SL ${fmtP(s.price)} · -$${num(risk * lots * contractSize)} · ${num(risk, digits)}`, 'sll', 'middle', C.down));
+        els.push(label(lx, Y(0) - 4, `${d.type === 'long' ? 'LONG' : 'SHORT'} ${fmtP(e.price)} · ${lots} lot · R:R ${rr.toFixed(2)}`, 'el', 'middle', C.fg));
         break;
       }
     }
@@ -378,7 +393,7 @@ export function DrawingLayer({ chart, series, getBars, tfSeconds, digits, contra
         : d.type === 'vline' ? [{ i: 0, x: X(0), y: H / 2 }]
         : pts.map((_, i) => ({ i, x: d.type === 'long' || d.type === 'short' ? (i === 0 ? X(0) : mapper.x(pts[i].time)) : X(i), y: Y(i) }));
       handles.forEach((h) => els.push(
-        <circle key={`h${h.i}`} cx={h.x} cy={h.y} r={5} fill="#0b0b0d" stroke={d.color || '#e8c25a'} strokeWidth={2} style={{ cursor: 'grab', pointerEvents: 'auto' }} onPointerDown={(e) => startDrag(e, d, h.i)} />,
+        <circle key={`h${h.i}`} cx={h.x} cy={h.y} r={5} fill={C.bg} stroke={d.color || '#e8c25a'} strokeWidth={2} style={{ cursor: 'grab', pointerEvents: 'auto' }} onPointerDown={(e) => startDrag(e, d, h.i)} />,
       ));
     }
     return <g key={d.id} opacity={preview ? 0.7 : 1}>{els}</g>;

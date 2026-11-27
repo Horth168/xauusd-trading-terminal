@@ -2,7 +2,10 @@ import { Field } from '../../components/ui';
 import { useAiConfigLoaded } from '../client';
 import { BUILTIN_AI_STRATEGIES } from '../strategies';
 import { useScripts } from '../../indicators/registry';
-import type { AiConfig } from '../config';
+import { MTF_ROLES, type AiConfig } from '../config';
+import type { AnalysisTf } from '../types';
+
+const TFS: AnalysisTf[] = ['D1', 'H4', 'H1', 'M15', 'M5', 'M1'];
 
 /** AI analyst configuration, saved to Firestore (settings/ai) and used by both the app and the scanner. */
 export function AiSettingsPanel() {
@@ -18,8 +21,8 @@ export function AiSettingsPanel() {
         <p className="text-xs text-ink-400">Rules used for every analysis, signal, notification and AI backtest. Saved to your account and picked up by the scanner automatically.</p>
       </div>
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-        <Field label="Entry timeframe"><select className="input" value={cfg.entryTf} onChange={(e) => save({ entryTf: e.target.value as AiConfig['entryTf'] })}><option value="M5">M5</option><option value="M15">M15</option></select></Field>
-        <Field label="Minimum evidence score" hint="0–100 checklist"><input type="number" className="input" min={40} max={100} value={cfg.minScore} onChange={(e) => num('minScore', e.target.value)} /></Field>
+        <Field label="Entry timeframe"><select className="input" value={cfg.entryTf} onChange={(e) => save({ entryTf: e.target.value as AiConfig['entryTf'] })}><option value="M1">M1</option><option value="M5">M5</option><option value="M15">M15</option></select></Field>
+        <Field label="Minimum confidence score" hint="0–100 rule checklist, not a probability"><input type="number" className="input" min={40} max={100} value={cfg.minScore} onChange={(e) => num('minScore', e.target.value)} /></Field>
         <Field label="Minimum risk : reward"><input type="number" step={0.5} min={1} className="input" value={cfg.minRR} onChange={(e) => num('minRR', e.target.value)} /></Field>
         <Field label="ATR stop multiplier"><input type="number" step={0.1} min={0.5} className="input" value={cfg.atrSlMult} onChange={(e) => num('atrSlMult', e.target.value)} /></Field>
         <Field label="Max stop width (ATR)"><input type="number" step={0.5} min={1} className="input" value={cfg.maxSlAtr} onChange={(e) => num('maxSlAtr', e.target.value)} /></Field>
@@ -27,6 +30,17 @@ export function AiSettingsPanel() {
         <Field label="Signal expiry (candles)"><input type="number" min={1} className="input" value={cfg.expiryBars} onChange={(e) => num('expiryBars', e.target.value)} /></Field>
         <Field label="Trigger window (candles)"><input type="number" min={1} max={10} className="input" value={cfg.triggerLookback} onChange={(e) => num('triggerLookback', e.target.value)} /></Field>
         <Field label="Scan every (seconds)"><input type="number" min={10} className="input" value={cfg.scanIntervalSec} onChange={(e) => num('scanIntervalSec', e.target.value)} /></Field>
+      </div>
+      <div>
+        <span className="label">Multi-timeframe roles</span>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {MTF_ROLES.filter((r) => r.key !== 'entry').map((r) => (
+            <label key={r.key} className="block"><span className="mb-0.5 block text-[11px] text-ink-400">{r.label}</span>
+              <select className="input py-1.5" value={cfg.mtf[r.key]} onChange={(e) => save({ mtf: { ...cfg.mtf, [r.key]: e.target.value as AnalysisTf } })}>{TFS.map((tf) => <option key={tf} value={tf}>{tf}</option>)}</select>
+            </label>
+          ))}
+        </div>
+        <p className="mt-1 text-[11px] text-ink-400">Default: D1 overall direction → H4 major structure → H1 trading bias → M15 setup → entry timeframe ({cfg.entryTf}).</p>
       </div>
       <div>
         <span className="label">Indicator periods</span>

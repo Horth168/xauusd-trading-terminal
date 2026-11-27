@@ -3,7 +3,8 @@
  * These are price-pattern definitions — no order-flow or institutional data is implied or invented.
  */
 import type { Bar } from '../market/types';
-import type { StructureEvent, Swing, Zone } from './types';
+import { findSwings } from './structure';
+import type { DealingRange, Inducement, StructureEvent, Swing, Zone } from './types';
 
 /** Displacement = candle body at least `mult` × ATR. */
 export function isDisplacement(bar: Bar, atrAt: number, mult = 1.2): 'bullish' | 'bearish' | null {
@@ -57,6 +58,50 @@ export function premiumDiscount(swings: Swing[], price: number): { zone: 'premiu
   if (!hi || !lo || hi.price <= lo.price) return { zone: 'unknown', high: NaN, low: NaN, pct: NaN };
   const pct = (price - lo.price) / (hi.price - lo.price);
   return { zone: pct > 0.55 ? 'premium' : pct < 0.45 ? 'discount' : 'equilibrium', high: hi.price, low: lo.price, pct };
+}
+
+/** Dealing range with its equilibrium (50 %) — same definition as premiumDiscount(). */
+export function dealingRange(swings: Swing[], price: number): DealingRange {
+  const pd = premiumDiscount(swings, price);
+  return { high: pd.high, low: pd.low, equilibrium: Number.isFinite(pd.high) ? (pd.high + pd.low) / 2 : NaN, pct: pd.pct, zone: pd.zone };
+}
+
+/**
+ * Supply / demand: a base of 1–3 small-bodied candles (each body ≤ 0.5 ATR) immediately followed by a displacement
+ * candle (body ≥ 1.2 ATR). Demand = base before a bullish displacement, supply = before a bearish one.
+ * Zone = base high..low. Mitigated once a later candle CLOSES through the far edge (below demand / above supply).
+ */
+export function supplyDemand(bars: Bar[], atrArr: number[], recent = 80): Zone[] {
+  const out: Zone[] = [];
+  const start = Math.max(1, bars.length - recent);
+  for (let k = start; k < bars.length; k++) {
+    const dir = isDisplacement(bars[k], atrArr[k]);
+    if (!dir) continue;
+    let j = k - 1, count = 0;
+    while (j >= 0 && count < 3 && atrArr[j] > 0 && Math.abs(bars[j].close - bars[j].open) <= 0.5 * atrArr[j]) { j--; count++; }
+    if (!count) continue;
+    const base = bars.slice(j + 1, k);
+    const top = Math.max(...base.map((b) => b.high)), bottom = Math.min(...base.map((b) => b.low));
+    const bullish = dir === 'bullish';
+    const later = bars.slice(k + 1);
+    out.push({ kind: 'SD', direction: dir, top, bottom, time: base[0].time, index: j + 1, mitigated: bullish ? later.some((x) => x.close < bottom) : later.some((x) => x.close > top) });
+  }
+  return out;
+}
+
+/** Inducement per the definition on the `Inducement` type. Uses only candles that are already closed. */
+export function inducement(bars: Bar[], events: StructureEvent[], swings: Swing[]): Inducement | null {
+  const e = events[events.length - 1];
+  if (!e) return null;
+  const bull = e.direction === 'bullish';
+  const prot = [...swings].reverse().find((s) => s.kind === (bull ? 'low' : 'high') && s.index < e.index);
+  if (!prot) return null;
+  const internal = findSwings(bars, 1).filter((s) => s.kind === (bull ? 'low' : 'high') && s.index > e.index && (bull ? s.price > prot.price : s.price < prot.price));
+  const idm = internal[internal.length - 1];
+  if (!idm) return null;
+  let sweptIndex: number | null = null;
+  for (let k = idm.index + 2; k < bars.length; k++) if (bull ? bars[k].low < idm.price : bars[k].high > idm.price) { sweptIndex = k; break; }
+  return { direction: e.direction, price: idm.price, index: idm.index, time: idm.time, protectedLevel: prot.price, swept: sweptIndex != null, sweptIndex };
 }
 
 /** Is the latest close inside (retesting) a zone? */

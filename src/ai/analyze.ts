@@ -5,12 +5,12 @@
  */
 import { sessionState } from '../lib/time';
 import { agentsFor } from './agentSet';
-import { hashConfig, mergeConfig, TF_SECONDS, type AiConfig } from './config';
+import { hashConfig, mergeConfig, MTF_ROLES, TF_SECONDS, type AiConfig } from './config';
 import { buildContext, type AnalysisContext } from './context';
 import { buildPlan } from './levels';
-import { fairValueGaps, orderBlocks } from './smc';
+import { fairValueGaps, orderBlocks, supplyDemand } from './smc';
 import { BUILTIN_AI_STRATEGIES, type StrategyDef } from './strategies';
-import type { AgentReport, AiOverlay, AnalysisReport, Candidate, CandleSet, MarketSnapshot, ScoreBreakdown, Side, SignalStatus, TradePlan } from './types';
+import type { AgentReport, AiOverlay, AnalysisReport, AnalysisTf, Candidate, CandleSet, MarketSnapshot, MtfRow, ScoreBreakdown, Side, SignalStatus, TradePlan } from './types';
 
 export interface AnalyzeOptions {
   /** analysis time (unix s). Defaults to the market snapshot time. Bars must have closed by then. */
@@ -46,8 +46,41 @@ function overlayFor(ctx: AnalysisContext, plan: TradePlan | null): AiOverlay {
   const tf = ctx.entryTf;
   const st = ctx.structure[tf];
   const bars = ctx.bars[tf] ?? [];
-  const zones = st && bars.length > 30 ? [...fairValueGaps(bars, ctx.entry.atr), ...orderBlocks(bars, st.events)].filter((z) => !z.mitigated).slice(-8) : [];
+  const zones = st && bars.length > 30 ? [...fairValueGaps(bars, ctx.entry.atr), ...orderBlocks(bars, st.events), ...supplyDemand(bars, ctx.entry.atr).slice(-3)].filter((z) => !z.mitigated).slice(-10) : [];
   return { tf, levels: st?.levels ?? [], events: (st?.events ?? []).slice(-8), sweeps: (st?.sweeps ?? []).slice(-6), zones, pools: st?.pools ?? [], plan };
+}
+
+/** Minimum closed candles per timeframe for a reliable read (structure needs 30, indicators ~35, EMA 200 needs 200). */
+const MIN_BARS = 60;
+
+/** D1 → entry TF table, from closed candles only. */
+export function mtfTable(ctx: AnalysisContext, biases: Partial<Record<AnalysisTf, AnalysisReport['biases'][AnalysisTf]>>): MtfRow[] {
+  const rows: MtfRow[] = [];
+  const seen = new Set<AnalysisTf>();
+  for (const { key } of MTF_ROLES) {
+    const tf = key === 'entry' ? ctx.entryTf : ctx.cfg.mtf[key];
+    if (seen.has(tf)) continue;
+    seen.add(tf);
+    const st = ctx.structure[tf], ind = ctx.ind[tf], bars = ctx.bars[tf] ?? [];
+    const last = bars[bars.length - 1];
+    const ev = st?.events[st.events.length - 1];
+    const sup = st?.levels.find((l) => l.kind === 'support'), res = st?.levels.find((l) => l.kind === 'resistance');
+    let emaStack: MtfRow['emaStack'] = 'n/a';
+    if (ind?.ema20 != null && ind.ema50 != null) {
+      const e200 = ind.ema200 ?? NaN;
+      emaStack = ind.close > ind.ema20 && ind.ema20 > ind.ema50 && (!Number.isFinite(e200) || ind.ema50 > e200) ? 'bullish'
+        : ind.close < ind.ema20 && ind.ema20 < ind.ema50 && (!Number.isFinite(e200) || ind.ema50 < e200) ? 'bearish' : 'mixed';
+    }
+    rows.push({
+      tf, role: key, bias: biases[tf] ?? st?.bias ?? 'neutral', trendLabel: st?.trendLabel ?? (bars.length ? 'Not enough closed candles' : 'No data'),
+      bars: bars.length, lastClose: last?.close ?? null, lastTime: last?.time ?? null,
+      lastEvent: ev ? { kind: ev.kind, direction: ev.direction, level: ev.level, time: ev.time } : null,
+      support: sup?.price ?? null, resistance: res?.price ?? null, emaStack,
+      rsi: ind && Number.isFinite(ind.rsi) ? ind.rsi : null, adx: ind && Number.isFinite(ind.adx) ? ind.adx : null, atr: ind && Number.isFinite(ind.atr) ? ind.atr : null,
+      insufficient: bars.length < MIN_BARS,
+    });
+  }
+  return rows;
 }
 
 export function analyze(set: CandleSet, market: MarketSnapshot, cfgIn: Partial<AiConfig> | AiConfig, opts: AnalyzeOptions = {}): AnalysisReport {
@@ -61,9 +94,11 @@ export function analyze(set: CandleSet, market: MarketSnapshot, cfgIn: Partial<A
   const limitations = [
     'Candle-based analysis: tick order inside a candle is unknown.',
     'Smart Money Concepts are price-pattern definitions from OHLC data; no institutional order-flow data is used.',
-    'The evidence score is a rule-based checklist, not a statistically verified probability of success.',
+    'The confidence score is a rule-based evidence checklist (0–100), NOT a win probability or a statistically verified chance of success.',
   ];
-  if (!market.live) limitations.push(`Data source is ${market.source === 'twelvedata' ? 'Twelve Data (delayed, not Exness)' : 'not live'} — no Exness entry can be confirmed from it.`);
+  limitations.push("Independent spot XAU/USD data — your broker's XAUUSD CFD price can differ (spread, markup, server time).");
+  if (market.spreadAssumed) limitations.push(`The source has no bid/ask: an assumed broker spread of ${market.spread.toFixed(2)} is applied to BUY entries and SELL stops.`);
+  if (!market.fresh) limitations.push(`Market data is ${market.freshness ?? 'not fresh'}${market.ageSec != null ? ` (${Math.round(market.ageSec)}s old)` : ''} — no entry can be confirmed from it.`);
 
   const evaluated: Evaluated[] = [];
   for (const strat of enabledStrategies(cfg, opts.extraStrategies)) {
@@ -82,9 +117,9 @@ export function analyze(set: CandleSet, market: MarketSnapshot, cfgIn: Partial<A
 
   const sess = sessionOpen(cfg, asOf);
   const gates: string[] = [];
-  if (!market.live) gates.push('Market data is not live Exness MT5 data.');
+  if (!market.fresh) gates.push(market.freshness === 'closed' ? 'The gold market is closed.' : `Market data is ${market.freshness ?? 'stale'}${market.ageSec != null ? ` (${Math.round(market.ageSec)}s old)` : ''}.`);
   if (!sess.open) gates.push(`Outside your preferred sessions (open now: ${sess.names.join(', ') || 'none'}).`);
-  if (entryBars.length < 60) gates.push(`Only ${entryBars.length} closed ${cfg.entryTf} candles available.`);
+  if (entryBars.length < 60) gates.push(`Insufficient data: only ${entryBars.length} closed ${cfg.entryTf} candles available.`);
 
   const passes = (e: Evaluated) => e.mandatoryMet && !!e.plan && e.agents.find((a) => a.agent === 'risk')?.verdict === 'pass' && e.score.total >= cfg.minScore;
   const confirmed = evaluated.filter(passes).sort((a, b) => b.score.total - a.score.total);
@@ -141,6 +176,22 @@ export function analyze(set: CandleSet, market: MarketSnapshot, cfgIn: Partial<A
   };
 
   const biases = (agents.find((a) => a.agent === 'mtf')?.data?.biases ?? {}) as AnalysisReport['biases'];
+  const mtf = mtfTable(ctx, biases);
+  const dataWarnings: string[] = [];
+  if (!market.fresh) dataWarnings.push(market.freshness === 'closed' ? 'Market closed: prices are the last available, no signal can be confirmed.' : `Stale data: price is ${market.freshness ?? 'not fresh'}${market.ageSec != null ? ` (${Math.round(market.ageSec)}s old)` : ''}.`);
+  for (const row of mtf) if (row.insufficient) dataWarnings.push(`Insufficient ${row.tf} data: ${row.bars} closed candles (needs ${MIN_BARS}).`);
+  const confirmations = chosen
+    ? [
+      ...chosen.cand.conditions.filter((c) => c.met).map((c) => `${c.label}: ${c.detail}`),
+      ...agents.flatMap((a) => a.evidence.filter((e) => lean && e.supports === lean).map((e) => `${a.title.replace(' Analyst', '')}: ${e.label} (${e.detail})`)).slice(0, 8),
+    ]
+    : [];
+  const sec = TF_SECONDS[cfg.entryTf];
+  const expiresAt = status === 'CONFIRMED' && barTime ? barTime + sec + cfg.expiryBars * sec : null;
+  const lastClose = entryBars[entryBars.length - 1]?.close;
+  const intrabar = lastClose != null && market.bid > 0
+    ? [{ unconfirmed: true as const, note: `Forming ${cfg.entryTf} candle (unconfirmed, not used by any rule): live bid ${market.bid.toFixed(2)} vs last closed ${lastClose.toFixed(2)} (${market.bid >= lastClose ? '+' : ''}${(market.bid - lastClose).toFixed(2)}).` }]
+    : [];
   return {
     id: `${cfg.entryTf}-${barTime}-${configHash}`,
     createdAt: Math.floor(Date.now() / 1000),
@@ -164,5 +215,11 @@ export function analyze(set: CandleSet, market: MarketSnapshot, cfgIn: Partial<A
     configHash,
     limitations,
     overlay: overlayFor(ctx, chosen?.plan ?? null),
+    mtf,
+    htfDirection: biases[cfg.mtf.direction] ?? 'neutral',
+    confirmations,
+    expiresAt,
+    dataWarnings,
+    intrabar,
   };
 }

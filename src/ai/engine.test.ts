@@ -105,13 +105,13 @@ describe('signal engine invariants (property test over simulated market)', () =>
     }
   });
 
-  it('never confirms from delayed / non-Exness data', () => {
+  it('never confirms from stale data', () => {
     const asOfs = reports.filter((r) => r.status === 'CONFIRMED').map((r) => r.market.updatedAt);
     for (const asOf of asOfs.slice(0, 10)) {
       const r = analyze(set, snapshotAt(set, asOf, false), cfg, { asOf });
       expect(r.status).not.toBe('CONFIRMED');
       expect(r.decision).toBe('WAIT');
-      expect(r.waitReasons.join(' ')).toMatch(/not live Exness/);
+      expect(r.waitReasons.join(' ')).toMatch(/stale/);
     }
   });
 

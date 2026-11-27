@@ -14,7 +14,10 @@ export function startSettingsSync() {
     const remote = await getOne<any>('settings', 'main').catch(() => null);
     if (remote?.data) {
       applying = true;
-      useSettings.setState({ ...remote.data, bridgeToken: useSettings.getState().bridgeToken });
+      const { bridgeUrl, bridgeToken, ...data } = remote.data;
+      void bridgeUrl; void bridgeToken;
+      if (!['auto', 'pyth', 'twelvedata', 'goldapi'].includes(data.feedMode)) data.feedMode = 'auto';
+      useSettings.setState({ ...data, notifications: { ...useSettings.getState().notifications, ...(data.notifications ?? {}) } });
       applying = false;
     }
   };

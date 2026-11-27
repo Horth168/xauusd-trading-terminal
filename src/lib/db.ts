@@ -15,7 +15,9 @@ import { auth, db, firebaseEnabled, storage } from './firebase';
 export type CollectionName =
   | 'trades' | 'cashflows' | 'strategies' | 'backtests' | 'indicators' | 'alerts' | 'drawings' | 'settings'
   // AI analyst (written by the background scanner and the app)
-  | 'ai_signals' | 'ai_reports' | 'ai_status' | 'push_subscriptions' | 'push_requests' | 'notification_log';
+  | 'ai_signals' | 'ai_reports' | 'ai_status' | 'push_subscriptions' | 'push_requests' | 'notification_log'
+  // AUREX AI assistant conversations and saved chart/indicator presets
+  | 'ai_conversations' | 'presets';
 
 export interface BaseDoc {
   id: string;
@@ -109,7 +111,7 @@ export function useCollection<T extends BaseDoc>(name: CollectionName) {
 /** Copies local-mode records into the signed-in cloud account (used once after first sign-in). */
 export async function migrateLocalToCloud(): Promise<number> {
   if (!cloudActive()) throw new Error('Sign in first');
-  const names: CollectionName[] = ['trades', 'cashflows', 'strategies', 'backtests', 'indicators', 'alerts', 'drawings', 'settings'];
+  const names: CollectionName[] = ['trades', 'cashflows', 'strategies', 'backtests', 'indicators', 'alerts', 'drawings', 'settings', 'ai_conversations', 'presets'];
   let count = 0;
   for (const name of names) {
     const items = localRead<BaseDoc>(name);
@@ -122,6 +124,22 @@ export async function migrateLocalToCloud(): Promise<number> {
   }
   return count;
 }
+
+/** Reads every record of the given collections once (cloud or local) — used for the JSON data export. */
+export async function readAll<T extends BaseDoc>(name: CollectionName): Promise<T[]> {
+  return new Promise((resolve, reject) => {
+    let unsub: (() => void) | null = null;
+    let done = false;
+    unsub = subscribeCollection<T>(name, (items) => {
+      if (done) return;
+      done = true;
+      resolve(items);
+      setTimeout(() => unsub?.(), 0);
+    }, (e) => { if (!done) { done = true; reject(e); } });
+  });
+}
+
+export const EXPORTABLE: CollectionName[] = ['trades', 'cashflows', 'strategies', 'backtests', 'indicators', 'alerts', 'drawings', 'settings', 'ai_signals', 'ai_conversations', 'presets'];
 
 export function localCounts() {
   const names: CollectionName[] = ['trades', 'cashflows', 'strategies', 'backtests', 'indicators', 'alerts'];

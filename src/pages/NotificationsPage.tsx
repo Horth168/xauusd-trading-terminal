@@ -33,6 +33,18 @@ export default function NotificationsPage() {
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const sup = pushSupport();
   const n = cfg.notify;
+  const prefs = useSettings((s) => s.notifications);
+  const setSettings = useSettings((s) => s.set);
+  /** in-app/browser toggles live in Settings; BUY/SELL/TP/SL are mirrored to the scanner config for Web Push */
+  const setPref = (patch: Partial<typeof prefs>) => {
+    setSettings({ notifications: { ...prefs, ...patch } });
+    const mirror: Partial<typeof n> = {};
+    if (patch.buy != null) mirror.buy = patch.buy;
+    if (patch.sell != null) mirror.sell = patch.sell;
+    if (patch.tpHit != null) mirror.tpHit = patch.tpHit;
+    if (patch.slHit != null) mirror.slHit = patch.slHit;
+    if (Object.keys(mirror).length) setN(mirror);
+  };
 
   useEffect(() => { currentSubscription().then((s) => setSubscribed(!!s)).catch(() => setSubscribed(false)); }, []);
   const act = async (key: string, fn: () => Promise<unknown>, ok: string) => {
@@ -56,7 +68,7 @@ export default function NotificationsPage() {
         </div>
         {isIOS() && !isStandalone() && (
           <ol className="mt-4 list-decimal space-y-1 rounded-2xl bg-white/[0.03] p-4 pl-8 text-sm text-ink-300">
-            <li>Open this site in <b>Safari</b> (iOS 16.4 or newer).</li><li>Tap <b>Share</b> → <b>Add to Home Screen</b>.</li><li>Open XAU Terminal from the Home Screen icon.</li><li>Come back to this page and tap <b>Enable notifications</b>.</li>
+            <li>Open this site in <b>Safari</b> (iOS 16.4 or newer).</li><li>Tap <b>Share</b> → <b>Add to Home Screen</b>.</li><li>Open AUREX from the Home Screen icon.</li><li>Come back to this page and tap <b>Enable notifications</b>.</li>
           </ol>
         )}
         <div className="mt-4 flex flex-wrap gap-2">
@@ -73,14 +85,18 @@ export default function NotificationsPage() {
       <section className="card p-5">
         <h2 className="mb-1 font-semibold text-ink-100">What to notify</h2>
         <div className="divide-y divide-white/5">
-          <Toggle on={n.buy} onChange={(v) => setN({ buy: v })} label="BUY signals" />
-          <Toggle on={n.sell} onChange={(v) => setN({ sell: v })} label="SELL signals" />
+          <Toggle on={prefs.buy} onChange={(v) => setPref({ buy: v })} label="Confirmed BUY signals" />
+          <Toggle on={prefs.sell} onChange={(v) => setPref({ sell: v })} label="Confirmed SELL signals" />
+          <Toggle on={prefs.tpHit} onChange={(v) => setPref({ tpHit: v })} label="Take profit hit" sub="TP1, TP2 and TP3" />
+          <Toggle on={prefs.slHit} onChange={(v) => setPref({ slHit: v })} label="Stop loss hit" />
+          <Toggle on={prefs.priceAlerts} onChange={(v) => setPref({ priceAlerts: v })} label="Price alerts" sub="your price alerts and drawing levels (in the app)" />
+          <Toggle on={prefs.analysisUpdates} onChange={(v) => setPref({ analysisUpdates: v })} label="AI analysis updates" sub="when the decision or status changes (in the app)" />
           <Toggle on={n.invalidation} onChange={(v) => setN({ invalidation: v })} label="Signal invalidated" sub="when structure breaks before entry" />
           <Toggle on={n.expiry} onChange={(v) => setN({ expiry: v })} label="Signal expired / missed entry" />
         </div>
         <div className="mt-3 grid gap-4 sm:grid-cols-2">
           <label className="block"><span className="label">Minimum evidence score: <b className="text-gold-300">{n.minScore}</b></span><input type="range" min={50} max={95} step={5} value={n.minScore} onChange={(e) => setN({ minScore: Number(e.target.value) })} className="w-full accent-gold-500" /></label>
-          <div><span className="label">Timeframes</span><div className="flex gap-1.5">{(['M5', 'M15'] as AnalysisTf[]).map((tf) => <button key={tf} onClick={() => toggleTf(tf)} className={`chip h-9 border border-white/5 px-3 ${n.timeframes.includes(tf) ? 'on' : ''}`}>{tf}</button>)}</div></div>
+          <div><span className="label">Timeframes</span><div className="flex gap-1.5">{(['M1', 'M5', 'M15'] as AnalysisTf[]).map((tf) => <button key={tf} onClick={() => toggleTf(tf)} className={`chip h-9 border border-white/5 px-3 ${n.timeframes.includes(tf) ? 'on' : ''}`}>{tf}</button>)}</div></div>
           <div className="sm:col-span-2"><span className="label">Strategies</span><div className="flex flex-wrap gap-1.5">
             <button onClick={() => setN({ strategies: 'all' })} className={`chip h-9 border border-white/5 px-3 ${n.strategies === 'all' ? 'on' : ''}`}>All</button>
             {BUILTIN_AI_STRATEGIES.map((s) => { const sel = n.strategies !== 'all' && n.strategies.includes(s.id); return <button key={s.id} onClick={() => setN({ strategies: sel ? (n.strategies as string[]).filter((x) => x !== s.id) : [...(n.strategies === 'all' ? [] : n.strategies), s.id] })} className={`chip h-9 border border-white/5 px-3 ${sel ? 'on' : ''}`}>{s.name}</button>; })}
@@ -88,7 +104,7 @@ export default function NotificationsPage() {
           <label className="block"><span className="label">Quiet hours from ({tz})</span><input type="time" className="input" value={n.quietStart ?? ''} onChange={(e) => setN({ quietStart: e.target.value || null })} /></label>
           <label className="block"><span className="label">Quiet hours until</span><input type="time" className="input" value={n.quietEnd ?? ''} onChange={(e) => setN({ quietEnd: e.target.value || null })} /></label>
         </div>
-        <p className="mt-3 text-[11px] text-ink-400">Only new CONFIRMED signals are pushed, once each. Settings sync to the background scanner within seconds.</p>
+        <p className="mt-3 text-[11px] text-ink-400">Each signal event is announced once (sent events are remembered). Nothing is sent from stale or closed-market data, or for expired/invalidated signals. In-app and browser notifications use the toggles above; BUY/SELL/TP/SL toggles also sync to the background scanner for Web Push.</p>
       </section>
 
       <section className="card p-5">
@@ -96,7 +112,7 @@ export default function NotificationsPage() {
         <div className={`rounded-2xl p-3 text-sm ${scannerOnline ? 'bg-up/10 text-up' : 'bg-white/[0.03] text-ink-300'}`}>
           {scannerOnline ? `Online · ${scanner?.server ?? ''} · last scan ${scanner?.lastScan ? fmtDateTime(scanner.lastScan, tz) : '—'} · tracking ${scanner?.activeSignals ?? 0} signal(s)` : `Offline${scanner?.updatedAt ? ` since ${fmtDateTime(scanner.updatedAt, tz)}` : ' — not set up yet'}${scanner?.lastError ? ` · ${scanner.lastError}` : ''}`}
         </div>
-        <p className="mt-2 text-xs text-ink-400">The scanner runs on the always-on PC or VPS that runs Exness MT5. Setup: docs/AI-SCANNER.md. Your scanner user id:</p>
+        <p className="mt-2 text-xs text-ink-400">The optional scanner runs on any always-on PC or VPS (reads Twelve Data or Pyth, never trades). Setup: docs/AI-SCANNER.md. Your scanner user id:</p>
         <div className="mt-1 flex items-center gap-2"><code className="flex-1 truncate rounded-lg bg-ink-900 px-2 py-1.5 text-xs text-ink-200">{uid ?? 'sign in first'}</code>{uid && <button className="btn-icon" onClick={() => navigator.clipboard?.writeText(uid)} title="Copy"><Copy size={14} /></button>}</div>
       </section>
 

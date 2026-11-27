@@ -2,13 +2,13 @@ import { useState } from 'react';
 import {
   AlarmClock, ArrowDownRight, ArrowUpRight, Baseline, Brush, Circle, Copy, Eye, EyeOff, GitCommitHorizontal, Lock, LockOpen, Magnet,
   MousePointer2, MoveHorizontal, MoveVertical, PencilRuler, Redo2, Ruler, Square, Trash2, Triangle, Type, Undo2, TrendingUp, Spline,
-  Rows3, Pin, CalendarRange, Target, ShieldAlert, Flag, Radius, Waypoints, ChevronsRight, Minus, SeparatorVertical, SlidersHorizontal,
+  Rows3, Pin, RectangleHorizontal, CalendarRange, Target, ShieldAlert, Flag, Radius, Waypoints, ChevronsRight, Minus, SeparatorVertical, SlidersHorizontal,
 } from 'lucide-react';
 import { TOOLS, useDrawings, type Drawing, type ToolId, type ToolSpec } from './drawings/model';
 import { useSettings } from '../store/settings';
 
 export const ICONS: Record<ToolId, any> = {
-  cursor: MousePointer2, trend: TrendingUp, hline: Minus, vline: SeparatorVertical, ray: ChevronsRight, extended: MoveHorizontal,
+  cursor: MousePointer2, trend: TrendingUp, hline: Minus, zone: RectangleHorizontal, vline: SeparatorVertical, ray: ChevronsRight, extended: MoveHorizontal,
   channel: Rows3, regression: Spline, fib: Baseline, fibext: Waypoints, fibchannel: GitCommitHorizontal, fibfan: Radius,
   rect: Square, circle: Circle, triangle: Triangle, brush: Brush, text: Type, pricerange: MoveVertical, daterange: CalendarRange,
   long: ArrowUpRight, short: ArrowDownRight, entry: Target, stoploss: ShieldAlert, takeprofit: Flag, alert: AlarmClock,
@@ -18,7 +18,9 @@ const GROUPS: ToolSpec['group'][] = ['Cursor', 'Lines', 'Fibonacci', 'Shapes', '
 
 export function DrawingToolbar({ vertical = true }: { vertical?: boolean }) {
   const { tool, setTool, undo, redo, past, future, items, commit, stayInTool } = useDrawings();
-  const { magnet, drawingsVisible, set } = useSettings();
+  const magnet = useSettings((s) => s.magnet);
+  const drawingsVisible = useSettings((s) => s.drawingsVisible);
+  const set = useSettings((s) => s.set);
   const [open, setOpen] = useState<string | null>(null);
   const [lastByGroup, setLast] = useState<Record<string, ToolId>>({ Lines: 'trend', Fibonacci: 'fib', Shapes: 'rect', Trading: 'long' });
   const allLocked = items.length > 0 && items.every((d) => d.locked);
@@ -83,7 +85,7 @@ export function DrawingToolbar({ vertical = true }: { vertical?: boolean }) {
   );
 }
 
-const SWATCHES = ['#e8c25a', '#f3d98b', '#ececf1', '#6b8afd', '#2f9bff', '#22b07d', '#e5484d', '#ff9f43', '#c678dd'];
+const SWATCHES = ['#D6B66D', '#F0DDAA', '#F3F4F6', '#11151C', '#6b8afd', '#2f9bff', '#24B68A', '#E45D68', '#E59A4F', '#B58CE0'];
 
 export function DrawingProps() {
   const { items, selected, update, remove, add, select } = useDrawings();
@@ -100,10 +102,10 @@ export function DrawingProps() {
       <select className="rounded bg-ink-800 px-1 text-xs" value={d.style} onChange={(e) => p({ style: e.target.value as Drawing['style'] })} title="Line style">
         <option value="solid">Solid</option><option value="dashed">Dashed</option><option value="dotted">Dotted</option>
       </select>
-      {['rect', 'circle', 'triangle', 'channel', 'pricerange', 'daterange', 'regression'].includes(d.type) && (
+      {['rect', 'zone', 'circle', 'triangle', 'channel', 'pricerange', 'daterange', 'regression'].includes(d.type) && (
         <input type="range" min={0} max={0.6} step={0.02} value={d.fill} onChange={(e) => p({ fill: Number(e.target.value) })} title="Fill opacity" className="w-16 accent-gold-500" />
       )}
-      {d.type === 'text' && <input className="w-32 rounded bg-ink-800 px-1 text-xs" value={d.text ?? ''} onChange={(e) => p({ text: e.target.value })} />}
+      {(d.type === 'text' || d.type === 'zone') && <input placeholder={d.type === 'zone' ? 'Label (optional)' : undefined} className="w-32 rounded bg-ink-800 px-1 text-xs" value={d.text ?? ''} onChange={(e) => p({ text: e.target.value })} />}
       {(d.type === 'long' || d.type === 'short') && (
         <button className="order-first flex h-7 items-center gap-1.5 rounded-lg bg-gold-500/15 px-2.5 text-xs font-medium text-gold-300 hover:bg-gold-500/25" onClick={() => useDrawings.setState({ positionDialog: { id: d.id } })}>
           <SlidersHorizontal size={13} /> Entry / SL / TP

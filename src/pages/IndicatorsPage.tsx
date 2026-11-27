@@ -143,6 +143,7 @@ export default function IndicatorsPage() {
               <div><div className="text-ink-400">Declared</div><div className="text-ink-100">{result.meta.kind}: {result.meta.name} ({result.meta.overlay ? 'overlay' : 'separate pane'})</div></div>
               <div><div className="text-ink-400">Inputs</div><div className="text-ink-100">{result.meta.inputs.map((i) => `${i.label}=${i.default}`).join(', ') || '—'}</div></div>
               <div><div className="text-ink-400">Output on {tf} test data</div><div className="text-ink-100">{result.output.plots.length} plots · {result.output.markers.length} markers · {nSignals} signals · {result.output.alerts.length} alerts</div></div>
+              {(result.output.notes?.length ?? 0) > 0 && <div className="text-ink-300 md:col-span-3">Notes: {result.output.notes!.join(' · ')}</div>}
               {result.logs.length > 0 && <pre className="max-h-40 overflow-auto rounded bg-ink-900 p-2 text-ink-300 md:col-span-3">{result.logs.join('\n')}</pre>}
             </div>
           )}

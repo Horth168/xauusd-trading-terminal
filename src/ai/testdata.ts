@@ -32,6 +32,7 @@ export function candleSet(m1: Bar[]): CandleSet {
     M15: aggregate(m1, getTimeframe('M15')),
     H1: aggregate(m1, getTimeframe('H1')),
     H4: aggregate(m1, getTimeframe('H4')),
+    D1: aggregate(m1, getTimeframe('D1')),
   };
 }
 
@@ -40,5 +41,5 @@ export function snapshotAt(set: CandleSet, asOf: number, live = true, spread = 0
   let i = m1.length - 1;
   while (i > 0 && m1[i].time + 60 > asOf) i--;
   const bid = m1[i].close;
-  return { source: live ? 'mt5' : 'twelvedata', live, bid, ask: bid + spread, spread, digits: 2, updatedAt: asOf, server: 'TEST', symbol: 'XAUUSD' };
+  return { source: 'twelvedata', fresh: live, freshness: live ? 'delayed' : 'stale', ageSec: live ? 20 : 900, bid, ask: bid + spread, spread, digits: 2, updatedAt: asOf, server: 'TEST', symbol: 'XAUUSD' };
 }

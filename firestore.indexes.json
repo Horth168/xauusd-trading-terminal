@@ -1,10 +1,55 @@
 {
   "indexes": [],
   "fieldOverrides": [
-    { "collectionGroup": "backtests", "fieldPath": "trades", "indexes": [] },
-    { "collectionGroup": "backtests", "fieldPath": "curve", "indexes": [] },
-    { "collectionGroup": "backtests", "fieldPath": "monthly", "indexes": [] },
-    { "collectionGroup": "drawings", "fieldPath": "items", "indexes": [] },
-    { "collectionGroup": "indicators", "fieldPath": "code", "indexes": [] }
+    {
+      "collectionGroup": "backtests",
+      "fieldPath": "trades",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "backtests",
+      "fieldPath": "curve",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "backtests",
+      "fieldPath": "monthly",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "drawings",
+      "fieldPath": "items",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "indicators",
+      "fieldPath": "code",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "ai_conversations",
+      "fieldPath": "messages",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "ai_signals",
+      "fieldPath": "candles",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "ai_reports",
+      "fieldPath": "agents",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "ai_reports",
+      "fieldPath": "overlay",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "presets",
+      "fieldPath": "indicators",
+      "indexes": []
+    }
   ]
 }

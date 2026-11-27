@@ -30,6 +30,10 @@ export interface PlotOutput {
   pane: 'overlay' | 'separate';
 }
 
+/** Reserved instance param: user override of where an indicator is drawn. Never used by indicator inputs. */
+export const PANE_PARAM = '_pane';
+export type PaneOverride = 'auto' | 'overlay' | 'separate';
+
 export interface MarkerOutput {
   index: number;
   position: 'aboveBar' | 'belowBar' | 'inBar';
@@ -54,6 +58,8 @@ export interface IndicatorOutput {
   hlines: { price: number; title: string; color: string }[];
   alerts: { index: number; message: string }[];
   signals: SignalOutput;
+  /** Short user-facing notes shown in the chart legend (e.g. "needs volume data"). */
+  notes?: string[];
 }
 
 export interface IndicatorDef {
@@ -81,5 +87,5 @@ export function emptySignals(n: number): SignalOutput {
 }
 
 export function emptyOutput(n: number): IndicatorOutput {
-  return { plots: [], markers: [], hlines: [], alerts: [], signals: emptySignals(n) };
+  return { plots: [], markers: [], hlines: [], alerts: [], signals: emptySignals(n), notes: [] };
 }

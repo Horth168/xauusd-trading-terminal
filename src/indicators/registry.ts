@@ -3,7 +3,7 @@ import type { Bar } from '../market/types';
 import { subscribeCollection, useAuth, type BaseDoc } from '../lib/db';
 import { BUILTIN_MAP, resolveColors } from './builtins';
 import { runScriptAsync } from './scriptClient';
-import type { IndicatorOutput, InputDef } from './types';
+import { PANE_PARAM, type IndicatorOutput, type InputDef, type PaneOverride } from './types';
 import type { IndicatorInstance } from '../store/settings';
 
 export interface CustomScript extends BaseDoc {
@@ -63,5 +63,13 @@ export async function computeInstance(inst: IndicatorInstance, bars: Bar[], tzOf
     out = def.compute(bars, inst.params, { tzOffsetSec });
   }
   resolveColors(out.plots, colors);
+  const pane = paneOverride(inst);
+  if (pane !== 'auto') out.plots.forEach((p) => { p.pane = pane; });
   return out;
+}
+
+/** The user's "draw on price chart / own pane" choice for an instance ('auto' = indicator default). */
+export function paneOverride(inst: Pick<IndicatorInstance, 'params'>): PaneOverride {
+  const v = inst.params[PANE_PARAM];
+  return v === 'overlay' || v === 'separate' ? v : 'auto';
 }

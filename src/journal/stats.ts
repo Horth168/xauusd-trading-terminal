@@ -13,19 +13,31 @@ export interface JournalTrade extends BaseDoc {
   lots: number;
   sl?: number | null;
   tp?: number | null;
-  pnl: number; // gross P&L in USD as reported by the broker (before fees)
-  fees: number; // commission + swap + other costs, as a positive cost (negative = rebate)
+  pnl: number; // gross P&L in USD (before costs) — auto-calculated from prices unless pnlOverride
+  fees: number; // total cost = commission + swap + otherFees, positive = charge (negative = rebate). Net = pnl − fees
   strategy?: string;
-  screenshots?: string[];
+  screenshots?: string[]; // legacy / general screenshots
   notes?: string;
   emotion?: Emotion;
   result?: 'win' | 'loss' | 'breakeven';
   source?: 'manual' | 'mt5' | 'csv';
   mt5PositionId?: number;
+  // ---- optional fields added with the journal upgrade (older records simply lack them) ----
+  contractSize?: number; // units per lot used for the P&L calculation (XAUUSD: 100 oz)
+  commission?: number; // cost, positive = charge
+  swap?: number; // cost, positive = charge, negative = swap credit
+  otherFees?: number; // cost, positive = charge
+  pnlOverride?: boolean; // true = `pnl` typed from the broker statement instead of calculated from prices
+  timeframe?: string;
+  screenshotsBefore?: string[];
+  screenshotsAfter?: string[];
+  mistakes?: string;
+  lessons?: string;
 }
 
 export interface CashFlow extends BaseDoc {
-  type: 'deposit' | 'withdrawal';
+  /** 'balance' is reserved for the single manually-entered account balance doc (id 'balance'); see AccountBalance */
+  type: 'deposit' | 'withdrawal' | 'balance';
   date: number;
   amount: number; // positive, in `currency`
   currency: 'USD' | 'KHR';
@@ -151,14 +163,19 @@ export interface CashSummary {
   netContribution: number; // Net Cash Contribution = Deposits − Withdrawals
 }
 
-export function cashSummary(flows: CashFlow[]): CashSummary {
+/** Only real deposits/withdrawals — excludes the stored account-balance doc and anything unknown. */
+export const isCashMovement = (f: Pick<CashFlow, 'type'>) => f.type === 'deposit' || f.type === 'withdrawal';
+
+export function cashSummary(all: CashFlow[]): CashSummary {
+  const flows = all.filter(isCashMovement);
   const totalDeposited = flows.filter((f) => f.type === 'deposit').reduce((a, f) => a + f.amountUsd, 0);
   const totalWithdrawn = flows.filter((f) => f.type === 'withdrawal').reduce((a, f) => a + f.amountUsd, 0);
   return { totalDeposited, totalWithdrawn, netContribution: totalDeposited - totalWithdrawn };
 }
 
 /** Estimated Account Equity = Net Cash Contribution + Net Trading P&L, as a time series. */
-export function equitySeries(trades: JournalTrade[], flows: CashFlow[]) {
+export function equitySeries(trades: JournalTrade[], all: CashFlow[]) {
+  const flows = all.filter(isCashMovement);
   const events = [
     ...trades.map((t) => ({ time: t.date, pnl: netOf(t), cash: 0 })),
     ...flows.map((f) => ({ time: f.date, pnl: 0, cash: f.type === 'deposit' ? f.amountUsd : -f.amountUsd })),
@@ -168,3 +185,53 @@ export function equitySeries(trades: JournalTrade[], flows: CashFlow[]) {
 }
 
 export const toUsd = (amount: number, currency: 'USD' | 'KHR', khrPerUsd: number) => (currency === 'USD' ? amount : amount / (khrPerUsd || 4100));
+
+/** The user-maintained "current account balance" (as shown by the broker). Stored in 'cashflows' with id 'balance'. */
+export interface AccountBalance extends BaseDoc {
+  id: 'balance';
+  type: 'balance';
+  amount: number; // USD
+  asOf: number; // unix sec the user read the balance
+  notes?: string;
+}
+export const BALANCE_ID = 'balance';
+export const isBalanceDoc = (f: { id: string; type?: string }): boolean => f.id === BALANCE_ID || f.type === 'balance';
+
+/** Splits the cashflows collection into money movements and the stored balance doc. */
+export function splitCashflows(items: (CashFlow | AccountBalance)[]): { flows: CashFlow[]; balance: AccountBalance | null } {
+  const balance = (items.find((x) => isBalanceDoc(x)) as AccountBalance | undefined) ?? null;
+  return { flows: items.filter((x) => !isBalanceDoc(x) && isCashMovement(x)) as CashFlow[], balance };
+}
+
+export interface MonthlyCash { month: string; deposits: number; withdrawals: number; net: number; count: number }
+
+/** Deposits/withdrawals per local month (YYYY-MM in tz), newest first. */
+export function monthlyCashflows(all: CashFlow[], tz: string): MonthlyCash[] {
+  const map = new Map<string, MonthlyCash>();
+  for (const f of all.filter(isCashMovement)) {
+    const month = dayKey(f.date, tz).slice(0, 7);
+    const e = map.get(month) ?? { month, deposits: 0, withdrawals: 0, net: 0, count: 0 };
+    if (f.type === 'deposit') e.deposits += f.amountUsd; else e.withdrawals += f.amountUsd;
+    e.net = e.deposits - e.withdrawals; e.count++;
+    map.set(month, e);
+  }
+  return [...map.values()].sort((a, b) => b.month.localeCompare(a.month));
+}
+
+export interface AccountOverview {
+  netTradingPnl: number; // realized, from the journal only
+  netContribution: number; // deposits − withdrawals
+  estimatedEquity: number; // contribution + trading P&L
+  reportedBalance: number | null; // what the user typed from the broker
+  unexplained: number | null; // reported − estimated (unrecorded trades, open positions, broker adjustments)
+}
+
+/** Keeps the three concepts separate: trading P&L never includes cash movements and vice versa. */
+export function accountOverview(trades: JournalTrade[], items: (CashFlow | AccountBalance)[], tz: string): AccountOverview {
+  const { flows, balance } = splitCashflows(items);
+  const netTradingPnl = summarize(trades, tz).netPnl;
+  const netContribution = cashSummary(flows).netContribution;
+  const estimatedEquity = netContribution + netTradingPnl;
+  const reportedBalance = balance && Number.isFinite(balance.amount) ? balance.amount : null;
+  return { netTradingPnl, netContribution, estimatedEquity, reportedBalance, unexplained: reportedBalance == null ? null : reportedBalance - estimatedEquity };
+}

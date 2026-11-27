@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useFeed } from '../../market/feed';
-import { runLocalAnalysis, useAiConfigLoaded, useAiData } from '../client';
+import { runLocalAnalysisWithData, syncLocalSignals, useAiConfigLoaded, useAiData } from '../client';
+import { onAnalysisReport } from '../../alerts/engine';
 import type { AnalysisReport } from '../types';
 
 /**
  * Freshest available analysis: the background scanner's latest report when it is online and recent,
  * otherwise the same engine run on this device with the chart's own feed (re-run every minute).
+ * While the scanner is offline, this device also records and tracks confirmed signals (same ids and rules).
  */
 export function useLiveAnalysis(autoRefreshSec = 60) {
   const data = useAiData();
@@ -17,11 +19,19 @@ export function useLiveAnalysis(autoRefreshSec = 60) {
   const [error, setError] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const busy = useRef(false);
+  const live = useRef(data);
+  live.current = data;
 
   const run = useCallback(async () => {
     if (busy.current) return;
     busy.current = true; setRunning(true); setError(null);
-    try { setLocal(await runLocalAnalysis(cfg)); } catch (e: any) { setError(String(e.message ?? e)); } finally { busy.current = false; setRunning(false); }
+    try {
+      const { report, set } = await runLocalAnalysisWithData(cfg);
+      setLocal(report);
+      onAnalysisReport(report);
+      const d = live.current;
+      if (!d.scannerOnline && !d.loading) await syncLocalSignals(report, set, d.signals, cfg).catch((e) => console.warn('Local signal tracking failed', e));
+    } catch (e: any) { setError(String(e.message ?? e)); } finally { busy.current = false; setRunning(false); }
   }, [cfg]);
 
   useEffect(() => {

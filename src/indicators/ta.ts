@@ -154,7 +154,11 @@ export function bollinger(src: Series, len: number, mult: number) {
   return { basis, upper: basis.map((b, i) => b + mult * dev[i]), lower: basis.map((b, i) => b - mult * dev[i]) };
 }
 
-/** Session VWAP anchored at each day start in the given UTC offset (seconds). Uses tick volume when present. */
+/**
+ * Session VWAP anchored at each day start in the given UTC offset (seconds).
+ * Only bars with genuine volume (> 0) contribute; when a session has no volume yet the value is NaN.
+ * Spot XAU/USD feeds carry no volume, so VWAP is undefined there instead of being faked with unit weights.
+ */
 export function vwap(bars: Bar[], anchorOffsetSec = 0): Series {
   const out = nanArray(bars.length);
   let day = -1, pv = 0, vol = 0;
@@ -162,12 +166,91 @@ export function vwap(bars: Bar[], anchorOffsetSec = 0): Series {
     const b = bars[i];
     const d = Math.floor((b.time + anchorOffsetSec) / 86400);
     if (d !== day) { day = d; pv = 0; vol = 0; }
-    const v = b.volume && b.volume > 0 ? b.volume : 1;
-    pv += ((b.high + b.low + b.close) / 3) * v;
-    vol += v;
-    out[i] = pv / vol;
+    const v = b.volume;
+    if (v != null && v > 0) {
+      pv += ((b.high + b.low + b.close) / 3) * v;
+      vol += v;
+    }
+    if (vol > 0) out[i] = pv / vol;
   }
   return out;
+}
+
+/** True when at least one bar carries real (> 0) volume. */
+export function hasVolume(bars: Bar[]): boolean {
+  for (let i = 0; i < bars.length; i++) { const v = bars[i].volume; if (v != null && v > 0) return true; }
+  return false;
+}
+
+/** Donchian channel: highest high / lowest low over `len` bars (including the current bar) and their midpoint. */
+export function donchian(bars: Bar[], len: number) {
+  const upper = highest(bars.map((b) => b.high), len);
+  const lower = lowest(bars.map((b) => b.low), len);
+  return { upper, lower, basis: upper.map((u, i) => (u + lower[i]) / 2) };
+}
+
+export type PivotPeriod = 'D' | 'W';
+
+/**
+ * Period key for pivots. Days are UTC (+ offset) calendar days; the short Sunday-evening session of gold is merged
+ * into Monday so it never becomes a "day" of its own. Weeks start on Sunday so Sunday's open begins the new week.
+ */
+export function pivotPeriodKey(time: number, period: PivotPeriod, anchorOffsetSec = 0): number {
+  const d = Math.floor((time + anchorOffsetSec) / 86400);
+  const weekday = (((d + 4) % 7) + 7) % 7; // 0 = Sunday (1970-01-01 was a Thursday)
+  if (period === 'W') return Math.floor((d + 4) / 7);
+  return weekday === 0 ? d + 1 : d;
+}
+
+/**
+ * Classic floor pivots computed from the previous COMPLETED day/week (H, L, C of that period).
+ * Bars of the first (incomplete-history) period are NaN. No look-ahead: values at bar i only use earlier periods.
+ *   P = (H + L + C) / 3, R1 = 2P − L, S1 = 2P − H, R2 = P + (H − L), S2 = P − (H − L), R3 = H + 2(P − L), S3 = L − 2(H − P)
+ */
+export function pivots(bars: Bar[], period: PivotPeriod = 'D', anchorOffsetSec = 0) {
+  const n = bars.length;
+  const p = nanArray(n), r1 = nanArray(n), r2 = nanArray(n), r3 = nanArray(n), s1 = nanArray(n), s2 = nanArray(n), s3 = nanArray(n);
+  let key = NaN, hi = -Infinity, lo = Infinity, cl = NaN;
+  let cur: { p: number; r1: number; r2: number; r3: number; s1: number; s2: number; s3: number } | null = null;
+  for (let i = 0; i < n; i++) {
+    const b = bars[i];
+    const k = pivotPeriodKey(b.time, period, anchorOffsetSec);
+    if (k !== key) {
+      if (!Number.isNaN(key)) {
+        const P = (hi + lo + cl) / 3;
+        cur = { p: P, r1: 2 * P - lo, s1: 2 * P - hi, r2: P + (hi - lo), s2: P - (hi - lo), r3: hi + 2 * (P - lo), s3: lo - 2 * (hi - P) };
+      }
+      key = k; hi = -Infinity; lo = Infinity;
+    }
+    hi = Math.max(hi, b.high); lo = Math.min(lo, b.low); cl = b.close;
+    if (cur) { p[i] = cur.p; r1[i] = cur.r1; r2[i] = cur.r2; r3[i] = cur.r3; s1[i] = cur.s1; s2[i] = cur.s2; s3[i] = cur.s3; }
+  }
+  return { p, r1, r2, r3, s1, s2, s3 };
+}
+
+export const FIB_RATIOS = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
+
+/**
+ * Rolling auto Fibonacci retracement over the last `lookback` bars (causal: bar i only sees bars i-lookback+1..i).
+ * When the swing high is more recent than the swing low the move is up and levels are measured down from the high
+ * (0 = high, 1 = low); otherwise the move is down and levels are measured up from the low (0 = low, 1 = high).
+ */
+export function fibRetracement(bars: Bar[], lookback: number, ratios: number[] = FIB_RATIOS) {
+  const n = bars.length;
+  const values = ratios.map(() => nanArray(n));
+  const high = nanArray(n), low = nanArray(n);
+  const up: boolean[] = new Array(n).fill(false);
+  for (let i = lookback - 1; i < n; i++) {
+    let hi = -Infinity, lo = Infinity, hiIdx = -1, loIdx = -1;
+    for (let j = i - lookback + 1; j <= i; j++) {
+      if (bars[j].high >= hi) { hi = bars[j].high; hiIdx = j; }
+      if (bars[j].low <= lo) { lo = bars[j].low; loIdx = j; }
+    }
+    const isUp = hiIdx >= loIdx;
+    high[i] = hi; low[i] = lo; up[i] = isUp;
+    ratios.forEach((r, k) => { values[k][i] = isUp ? hi - (hi - lo) * r : lo + (hi - lo) * r; });
+  }
+  return { ratios, values, high, low, up };
 }
 
 export function ichimoku(bars: Bar[], conv: number, base: number, spanB: number, displacement: number) {
@@ -225,4 +308,4 @@ export function crossunder(a: Series, b: Series | number, i: number): boolean {
 export const crossoverSeries = (a: Series, b: Series | number) => a.map((_, i) => crossover(a, b, i));
 export const crossunderSeries = (a: Series, b: Series | number) => a.map((_, i) => crossunder(a, b, i));
 
-export const ta = { sma, ema, rma, wma, stdev, highest, lowest, change, trueRange, atr, rsi, macd, stoch, cci, adx, bollinger, vwap, ichimoku, supertrend, heikinAshi, crossover, crossunder, crossoverSeries, crossunderSeries };
+export const ta = { sma, ema, rma, wma, stdev, highest, lowest, change, trueRange, atr, rsi, macd, stoch, cci, adx, bollinger, vwap, hasVolume, donchian, pivots, fibRetracement, ichimoku, supertrend, heikinAshi, crossover, crossunder, crossoverSeries, crossunderSeries };

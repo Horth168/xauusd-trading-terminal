@@ -6,6 +6,9 @@ import { computeInstance } from '../indicators/registry';
 import { useDrawings } from '../chart/drawings/model';
 import { getSettings } from '../store/settings';
 import { tzOffset } from '../lib/time';
+import type { AnalysisReport, SignalRecord } from '../ai/types';
+import { displayStatus, toSignal } from '../ai/signals';
+import { notificationText, reportSummary } from '../ai/explain';
 
 export interface AlertDoc extends BaseDoc {
   kind: 'price' | 'indicator' | 'signal';
@@ -58,12 +61,12 @@ export async function requestNotificationPermission(): Promise<NotificationPermi
   return Notification.permission;
 }
 
-async function notify(title: string, body: string) {
+async function notify(title: string, body: string, tag = `${title}-${body}`) {
   useAlerts.getState().pushToast(title, body);
   try {
     if (!('Notification' in window) || Notification.permission !== 'granted') return;
     const reg = await navigator.serviceWorker?.getRegistration();
-    if (reg) await reg.showNotification(title, { body, icon: '/pwa-192x192.png', badge: '/pwa-64x64.png', tag: `${title}-${body}` });
+    if (reg) await reg.showNotification(title, { body, icon: '/pwa-192x192.png', badge: '/pwa-64x64.png', tag });
     else new Notification(title, { body, icon: '/pwa-192x192.png' });
   } catch (e) {
     console.warn('Notification failed', e);
@@ -71,7 +74,8 @@ async function notify(title: string, body: string) {
 }
 
 async function fire(a: AlertDoc, detail: string) {
-  await notify('XAUUSD alert', `${a.message || detail}${a.message ? ` — ${detail}` : ''}`);
+  // price alerts respect Settings → notifications.priceAlerts (the alert is still marked as triggered)
+  if (a.kind !== 'price' || getSettings().notifications?.priceAlerts !== false) await notify('XAUUSD alert', `${a.message || detail}${a.message ? ` — ${detail}` : ''}`);
   await saveDoc<AlertDoc>('alerts', { ...a, lastTriggered: Date.now(), triggerCount: (a.triggerCount ?? 0) + 1, active: a.once ? false : a.active });
 }
 
@@ -109,7 +113,7 @@ function onPrice(price: number) {
         const side = Math.sign(price - level);
         const before = drawingState.get(key);
         drawingState.set(key, side);
-        if (before != null && before !== 0 && side !== before) {
+        if (before != null && before !== 0 && side !== before && getSettings().notifications?.priceAlerts !== false) {
           notify(`${name === 'stoploss' ? 'Stop loss' : name === 'takeprofit' ? 'Take profit' : 'Entry'} level hit`, `XAUUSD ${price.toFixed(2)} crossed ${level.toFixed(2)}`);
         }
       }
@@ -171,12 +175,16 @@ export function startAlertEngine() {
   if (started) return;
   started = true;
   let unsub: (() => void) | null = null;
+  let unsubSignals: (() => void) | null = null;
+  let unsubReports: (() => void) | null = null;
   const attach = () => {
-    unsub?.();
+    unsub?.(); unsubSignals?.(); unsubReports?.();
     unsub = subscribeCollection<AlertDoc>('alerts', (alerts) => {
       useAlerts.setState({ alerts });
       syncBarSubscriptions(alerts);
     });
+    unsubSignals = subscribeCollection<SignalRecord & BaseDoc>('ai_signals', (items) => onSignals(items), () => {});
+    unsubReports = subscribeCollection<AnalysisReport & BaseDoc>('ai_reports', (items) => onAnalysisReport(items.find((x) => x.id === 'latest') ?? null), () => {});
   };
   attach();
   useAuth.subscribe((s, p) => { if (s.user?.uid !== p.user?.uid) attach(); });
@@ -189,4 +197,76 @@ export function startAlertEngine() {
       syncBarSubscriptions(useAlerts.getState().alerts);
     }
   });
+}
+
+// ---------------- AI notifications (in-app toast + browser notification) ----------------
+/**
+ * Confirmed BUY / SELL, TP hit, SL hit and analysis updates, each gated by Settings → notifications.
+ * Every event has a stable key (the same `${signalId}:${event}` the scanner uses for Web Push), persisted on this
+ * device so a signal is never announced twice. Stale data, expired/invalidated signals and old events never notify.
+ */
+const SENT_KEY = 'aurex-notified-v1';
+const LAST_ANALYSIS_KEY = 'aurex-last-analysis-v1';
+const RECENT_SEC = 30 * 60;
+let sentCache: string[] | null = null;
+
+function sentList(): string[] {
+  if (!sentCache) { try { sentCache = JSON.parse(localStorage.getItem(SENT_KEY) ?? '[]'); } catch { sentCache = []; } }
+  return sentCache!;
+}
+export function wasNotified(key: string) { return sentList().includes(key); }
+function markNotified(key: string) {
+  const l = sentList();
+  if (l.includes(key)) return;
+  l.push(key);
+  if (l.length > 500) l.splice(0, l.length - 500);
+  try { localStorage.setItem(SENT_KEY, JSON.stringify(l)); } catch { /* storage full: in-memory only */ }
+}
+
+type AiKind = 'buy' | 'sell' | 'tpHit' | 'slHit' | 'analysisUpdates';
+function aiNotify(kind: AiKind, key: string, title: string, body: string, tag: string) {
+  if (wasNotified(key)) return;
+  markNotified(key);
+  if (!getSettings().notifications?.[kind]) return; // toggled off: recorded as handled, not shown
+  notify(title, body, tag);
+}
+
+const toSec = (t: number | null | undefined) => (t == null ? 0 : t > 1e11 ? Math.floor(t / 1000) : t);
+
+/** Evaluate stored signals (scanner or this app) for new lifecycle events. */
+export function onSignals(signals: SignalRecord[], now = Math.floor(Date.now() / 1000)) {
+  for (const s of signals) {
+    if (!s?.id || !s.plan) continue;
+    if (s.status === 'CONFIRMED' && s.outcome === 'PENDING_ENTRY') {
+      const key = `${s.id}:confirmed`;
+      const valid = s.market?.fresh !== false && (s.expiresAt == null || now < s.expiresAt) && now - toSec(s.createdAt) < RECENT_SEC;
+      if (valid) { const t = notificationText(s); aiNotify(s.side === 'BUY' ? 'buy' : 'sell', key, t.title, t.body, s.id); }
+      continue;
+    }
+    if (s.status !== 'CONFIRMED') continue; // invalidated / expired signals never notify
+    const o = s.outcome;
+    if (o !== 'TP1_HIT' && o !== 'TP2_HIT' && o !== 'TP3_HIT' && o !== 'SL_HIT') continue;
+    const key = `${s.id}:${o}`;
+    if (wasNotified(key)) continue;
+    const at = Math.max(toSec(o === 'TP1_HIT' ? s.tp1At : o === 'TP2_HIT' ? s.tp2At : o === 'TP3_HIT' ? s.tp3At : null), toSec(s.closedAt));
+    if (!at || now - at > RECENT_SEC) { markNotified(key); continue; } // old event: remember, don't announce
+    const label = displayStatus(s);
+    const level = o === 'SL_HIT' ? s.plan.sl : o === 'TP1_HIT' ? s.plan.tp1 : o === 'TP2_HIT' ? s.plan.tp2 : s.plan.tp3;
+    aiNotify(o === 'SL_HIT' ? 'slHit' : 'tpHit', key, `XAUUSD ${s.side} ${label}`, `${label} at ${level != null ? level.toFixed(2) : 'n/a'} · ${s.strategyName} · ${s.entryTf}`, `${s.id}-${o}`);
+  }
+}
+
+/** Evaluate a fresh analysis report (local or scanner) for confirmed signals and decision changes. */
+export function onAnalysisReport(r: AnalysisReport | null, now = Math.floor(Date.now() / 1000)) {
+  if (!r?.market || !r.market.fresh) return; // never notify from stale or closed-market data
+  if (now - toSec(r.market.updatedAt) > 15 * 60) return; // an old stored report is not news
+  if (r.status === 'CONFIRMED' && r.plan && r.decision !== 'WAIT' && (r.expiresAt == null || now < r.expiresAt)) {
+    const sig = toSignal(r, [], now);
+    const t = notificationText(sig);
+    aiNotify(r.decision === 'BUY' ? 'buy' : 'sell', `${sig.id}:confirmed`, t.title, t.body, sig.id);
+  }
+  const state = `${r.entryTf}|${r.decision}|${r.status}|${r.strategy ?? ''}`;
+  let prev: string | null = null;
+  try { prev = localStorage.getItem(LAST_ANALYSIS_KEY); localStorage.setItem(LAST_ANALYSIS_KEY, state); } catch { /* ignore */ }
+  if (prev && prev !== state) aiNotify('analysisUpdates', `analysis:${r.barTime}:${state}`, 'XAUUSD analysis update', reportSummary(r).slice(0, 220), 'aurex-analysis');
 }

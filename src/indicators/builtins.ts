@@ -1,13 +1,22 @@
 import * as ta from './ta';
+import type { Bar } from '../market/types';
 import { emptyOutput, type IndicatorDef, type InputDef, type PlotOutput } from './types';
 
 const int = (id: string, label: string, def: number, min = 1, max = 1000): InputDef => ({ id, label, type: 'int', default: def, min, max, step: 1 });
 const float = (id: string, label: string, def: number, step = 0.1): InputDef => ({ id, label, type: 'float', default: def, step });
-const source: InputDef = { id: 'source', label: 'Source', type: 'select', default: 'close', options: ['close', 'open', 'high', 'low', 'hl2', 'hlc3', 'ohlc4'] };
+const bool = (id: string, label: string, def: boolean): InputDef => ({ id, label, type: 'bool', default: def });
+const select = (id: string, label: string, def: string, options: string[]): InputDef => ({ id, label, type: 'select', default: def, options });
+const source: InputDef = select('source', 'Source', 'close', ['close', 'open', 'high', 'low', 'hl2', 'hlc3', 'ohlc4']);
+const anchor: InputDef = select('anchor', 'Session anchor', 'UTC', ['UTC', 'Chart timezone']);
 
-const UP = '#22b07d', DOWN = '#e5484d';
+/** AUREX palette (hex so users can edit them with a colour input). */
+const GOLD = '#D6B66D', GOLD_LIGHT = '#F0DDAA', UP = '#24B68A', DOWN = '#E45D68', INFO = '#6E96DC', VIOLET = '#B58CE0', ORANGE = '#E59A4F', MUTED = '#6E7584';
 
-function src(bars: import('../market/types').Bar[], s: string): number[] {
+/** Params arrive from persisted settings, so coerce defensively. */
+const n = (v: unknown, d: number) => { const x = Number(v); return Number.isFinite(x) && x > 0 ? x : d; };
+const len = (v: unknown, d: number) => Math.max(1, Math.round(n(v, d)));
+
+function src(bars: Bar[], s: unknown): number[] {
   switch (s) {
     case 'open': return bars.map((b) => b.open);
     case 'high': return bars.map((b) => b.high);
@@ -21,43 +30,96 @@ function src(bars: import('../market/types').Bar[], s: string): number[] {
 
 const line = (id: string, title: string, values: number[], color: string, pane: PlotOutput['pane'], extra: Partial<PlotOutput> = {}): PlotOutput => ({ id, title, values, color, style: 'line', pane, ...extra });
 
+export const NO_VOLUME_NOTE = 'needs volume data — this XAU/USD spot feed provides none';
+
+const fibKey = (r: number) => `f${String(r).replace('.', '')}`;
+
 export const BUILTINS: IndicatorDef[] = [
   {
     id: 'ema', name: 'Exponential Moving Average', shortName: 'EMA', overlay: true,
-    inputs: [int('length', 'Length', 21), source], colors: { ema: '#e8c25a' },
-    compute: (bars, p) => { const o = emptyOutput(bars.length); o.plots.push(line('ema', `EMA ${p.length}`, ta.ema(src(bars, p.source), p.length), '', 'overlay')); return o; },
+    inputs: [int('length', 'Length', 21), source], colors: { ema: GOLD },
+    compute: (bars, p) => { const o = emptyOutput(bars.length); const l = len(p.length, 21); o.plots.push(line('ema', `EMA ${l}`, ta.ema(src(bars, p.source), l), '', 'overlay')); return o; },
   },
   {
     id: 'sma', name: 'Simple Moving Average', shortName: 'SMA', overlay: true,
-    inputs: [int('length', 'Length', 50), source], colors: { sma: '#6b8afd' },
-    compute: (bars, p) => { const o = emptyOutput(bars.length); o.plots.push(line('sma', `SMA ${p.length}`, ta.sma(src(bars, p.source), p.length), '', 'overlay')); return o; },
+    inputs: [int('length', 'Length', 50), source], colors: { sma: INFO },
+    compute: (bars, p) => { const o = emptyOutput(bars.length); const l = len(p.length, 50); o.plots.push(line('sma', `SMA ${l}`, ta.sma(src(bars, p.source), l), '', 'overlay')); return o; },
   },
   {
-    id: 'vwap', name: 'VWAP (session, tick volume)', shortName: 'VWAP', overlay: true,
-    inputs: [{ id: 'anchor', label: 'Session anchor', type: 'select', default: 'UTC', options: ['UTC', 'Chart timezone'] }], colors: { vwap: '#c678dd' },
-    compute: (bars, p, ctx) => { const o = emptyOutput(bars.length); o.plots.push(line('vwap', 'VWAP', ta.vwap(bars, p.anchor === 'UTC' ? 0 : ctx.tzOffsetSec), '', 'overlay')); return o; },
+    id: 'vwap', name: 'VWAP (session, needs volume)', shortName: 'VWAP', overlay: true,
+    inputs: [anchor], colors: { vwap: VIOLET },
+    compute: (bars, p, ctx) => {
+      const o = emptyOutput(bars.length);
+      // Without real volume a VWAP would just be a typical-price average — show nothing instead of a fake line.
+      if (!ta.hasVolume(bars)) { o.notes!.push(NO_VOLUME_NOTE); o.plots.push(line('vwap', 'VWAP', new Array<number>(bars.length).fill(NaN), '', 'overlay')); return o; }
+      o.plots.push(line('vwap', 'VWAP', ta.vwap(bars, p.anchor === 'UTC' ? 0 : ctx.tzOffsetSec), '', 'overlay'));
+      return o;
+    },
   },
   {
     id: 'bb', name: 'Bollinger Bands', shortName: 'BB', overlay: true,
-    inputs: [int('length', 'Length', 20), float('mult', 'StdDev', 2), source], colors: { basis: '#e8c25a', upper: '#6b8afd', lower: '#6b8afd' },
+    inputs: [int('length', 'Length', 20), float('mult', 'StdDev', 2), source], colors: { basis: GOLD, upper: INFO, lower: INFO },
     compute: (bars, p) => {
-      const o = emptyOutput(bars.length); const b = ta.bollinger(src(bars, p.source), p.length, p.mult);
+      const o = emptyOutput(bars.length); const b = ta.bollinger(src(bars, p.source), len(p.length, 20), n(p.mult, 2));
       o.plots.push(line('basis', 'Basis', b.basis, '', 'overlay'), line('upper', 'Upper', b.upper, '', 'overlay'), line('lower', 'Lower', b.lower, '', 'overlay'));
+      return o;
+    },
+  },
+  {
+    id: 'donchian', name: 'Donchian Channels', shortName: 'DC', overlay: true,
+    inputs: [int('length', 'Length', 20)], colors: { upper: UP, basis: GOLD, lower: DOWN },
+    compute: (bars, p) => {
+      const o = emptyOutput(bars.length); const d = ta.donchian(bars, len(p.length, 20));
+      o.plots.push(line('upper', 'Upper', d.upper, '', 'overlay'), line('basis', 'Basis', d.basis, '', 'overlay'), line('lower', 'Lower', d.lower, '', 'overlay'));
+      return o;
+    },
+  },
+  {
+    id: 'pivots', name: 'Pivot Points (classic)', shortName: 'Pivots', overlay: true,
+    inputs: [select('period', 'Period', 'Daily', ['Daily', 'Weekly']), anchor, bool('r3', 'Show R3 / S3', true)],
+    colors: { p: GOLD, r1: DOWN, r2: DOWN, r3: DOWN, s1: UP, s2: UP, s3: UP },
+    compute: (bars, p, ctx) => {
+      const o = emptyOutput(bars.length);
+      const pv = ta.pivots(bars, p.period === 'Weekly' ? 'W' : 'D', p.anchor === 'UTC' ? 0 : ctx.tzOffsetSec);
+      const step = { style: 'step' as const };
+      o.plots.push(line('p', 'P', pv.p, '', 'overlay', step), line('r1', 'R1', pv.r1, '', 'overlay', step), line('s1', 'S1', pv.s1, '', 'overlay', step), line('r2', 'R2', pv.r2, '', 'overlay', step), line('s2', 'S2', pv.s2, '', 'overlay', step));
+      if (p.r3 !== false) o.plots.push(line('r3', 'R3', pv.r3, '', 'overlay', step), line('s3', 'S3', pv.s3, '', 'overlay', step));
+      return o;
+    },
+  },
+  {
+    id: 'fib', name: 'Auto Fibonacci Retracement', shortName: 'Fib', overlay: true,
+    inputs: [int('lookback', 'Lookback bars', 120, 5, 5000), select('mode', 'Mode', 'Latest swing', ['Latest swing', 'Rolling'])],
+    colors: Object.fromEntries(ta.FIB_RATIOS.map((r) => [fibKey(r), r === 0 || r === 1 ? MUTED : r === 0.5 ? GOLD_LIGHT : r === 0.618 ? GOLD : INFO])),
+    compute: (bars, p) => {
+      const o = emptyOutput(bars.length);
+      const lb = Math.min(len(p.lookback, 120), Math.max(1, bars.length));
+      if (bars.length < 2) return o;
+      let values: number[][];
+      if (p.mode === 'Rolling') values = ta.fibRetracement(bars, lb).values;
+      else {
+        // Latest swing: levels of the most recent lookback window, drawn across that window only (like a drawing).
+        const win = bars.slice(-lb);
+        const f = ta.fibRetracement(win, win.length);
+        values = f.values.map((v) => { const out = new Array<number>(bars.length).fill(NaN); const last = v[v.length - 1]; for (let i = bars.length - win.length; i < bars.length; i++) out[i] = last; return out; });
+      }
+      ta.FIB_RATIOS.forEach((r, k) => o.plots.push(line(fibKey(r), String(r), values[k], '', 'overlay', { lineWidth: 1 })));
       return o;
     },
   },
   {
     id: 'ichimoku', name: 'Ichimoku Cloud', shortName: 'Ichimoku', overlay: true,
     inputs: [int('conv', 'Conversion', 9), int('base', 'Base', 26), int('spanB', 'Span B', 52), int('disp', 'Displacement', 26)],
-    colors: { tenkan: '#2f9bff', kijun: '#e5484d', spanA: '#22b07d', spanB: '#e5484d', chikou: '#9a9aa5' },
+    colors: { tenkan: INFO, kijun: DOWN, spanA: UP, spanB: DOWN, chikou: MUTED },
     compute: (bars, p) => {
-      const o = emptyOutput(bars.length); const ic = ta.ichimoku(bars, p.conv, p.base, p.spanB, p.disp);
+      const o = emptyOutput(bars.length); const disp = len(p.disp, 26);
+      const ic = ta.ichimoku(bars, len(p.conv, 9), len(p.base, 26), len(p.spanB, 52), disp);
       o.plots.push(
         line('tenkan', 'Conversion', ic.tenkan, '', 'overlay'),
         line('kijun', 'Base', ic.kijun, '', 'overlay'),
-        line('spanA', 'Lead A', ic.spanA, '', 'overlay', { offset: p.disp - 1 }),
-        line('spanB', 'Lead B', ic.spanB, '', 'overlay', { offset: p.disp - 1 }),
-        line('chikou', 'Lagging', ic.chikou, '', 'overlay', { offset: -(p.disp - 1) }),
+        line('spanA', 'Lead A', ic.spanA, '', 'overlay', { offset: disp - 1 }),
+        line('spanB', 'Lead B', ic.spanB, '', 'overlay', { offset: disp - 1 }),
+        line('chikou', 'Lagging', ic.chikou, '', 'overlay', { offset: -(disp - 1) }),
       );
       return o;
     },
@@ -66,7 +128,7 @@ export const BUILTINS: IndicatorDef[] = [
     id: 'supertrend', name: 'Supertrend', shortName: 'ST', overlay: true,
     inputs: [int('length', 'ATR length', 10), float('mult', 'Factor', 3)], colors: { up: UP, down: DOWN },
     compute: (bars, p) => {
-      const o = emptyOutput(bars.length); const st = ta.supertrend(bars, p.length, p.mult);
+      const o = emptyOutput(bars.length); const st = ta.supertrend(bars, len(p.length, 10), n(p.mult, 3));
       o.plots.push(line('st', 'Supertrend', st.line, '', 'overlay', { colors: st.dir.map((d) => (d === 1 ? '$up' : d === -1 ? '$down' : undefined)) }));
       for (let i = 1; i < bars.length; i++) {
         if (st.dir[i] === 1 && st.dir[i - 1] === -1) { o.markers.push({ index: i, position: 'belowBar', shape: 'arrowUp', color: UP, text: 'ST' }); o.signals.long[i] = true; o.signals.exitShort[i] = true; }
@@ -80,30 +142,32 @@ export const BUILTINS: IndicatorDef[] = [
     compute: (bars) => emptyOutput(bars.length),
   },
   {
-    id: 'volume', name: 'Volume (tick volume)', shortName: 'Vol', overlay: false,
-    inputs: [int('ma', 'MA length', 20)], colors: { up: 'rgba(34,176,125,0.6)', down: 'rgba(229,72,77,0.6)', ma: '#e8c25a' },
+    id: 'volume', name: 'Volume (needs volume data)', shortName: 'Vol', overlay: false,
+    inputs: [int('ma', 'MA length', 20)], colors: { up: 'rgba(36,182,138,0.6)', down: 'rgba(228,93,104,0.6)', ma: GOLD },
     compute: (bars, p) => {
       const o = emptyOutput(bars.length);
+      if (!ta.hasVolume(bars)) o.notes!.push(NO_VOLUME_NOTE);
       const vol = bars.map((b) => (b.volume == null ? NaN : b.volume));
       o.plots.push({ id: 'vol', title: 'Volume', values: vol, color: '', colors: bars.map((b) => (b.close >= b.open ? '$up' : '$down')), style: 'histogram', pane: 'separate' });
-      o.plots.push(line('ma', `MA ${p.ma}`, ta.sma(vol, p.ma), '', 'separate'));
+      o.plots.push(line('ma', `MA ${len(p.ma, 20)}`, ta.sma(vol, len(p.ma, 20)), '', 'separate'));
       return o;
     },
   },
   {
     id: 'rsi', name: 'Relative Strength Index', shortName: 'RSI', overlay: false,
-    inputs: [int('length', 'Length', 14), source, float('ob', 'Overbought', 70, 1), float('os', 'Oversold', 30, 1)], colors: { rsi: '#c678dd' },
+    inputs: [int('length', 'Length', 14), source, float('ob', 'Overbought', 70, 1), float('os', 'Oversold', 30, 1)], colors: { rsi: VIOLET },
     compute: (bars, p) => {
-      const o = emptyOutput(bars.length); o.plots.push(line('rsi', `RSI ${p.length}`, ta.rsi(src(bars, p.source), p.length), '', 'separate'));
-      o.hlines.push({ price: p.ob, title: 'OB', color: '#6b6b76' }, { price: p.os, title: 'OS', color: '#6b6b76' });
+      const o = emptyOutput(bars.length); const l = len(p.length, 14);
+      o.plots.push(line('rsi', `RSI ${l}`, ta.rsi(src(bars, p.source), l), '', 'separate'));
+      o.hlines.push({ price: n(p.ob, 70), title: 'OB', color: MUTED }, { price: n(p.os, 30), title: 'OS', color: MUTED });
       return o;
     },
   },
   {
     id: 'macd', name: 'MACD', shortName: 'MACD', overlay: false,
-    inputs: [int('fast', 'Fast', 12), int('slow', 'Slow', 26), int('signal', 'Signal', 9), source], colors: { macd: '#2f9bff', signal: '#ff9f43', up: 'rgba(34,176,125,0.7)', down: 'rgba(229,72,77,0.7)' },
+    inputs: [int('fast', 'Fast', 12), int('slow', 'Slow', 26), int('signal', 'Signal', 9), source], colors: { macd: INFO, signal: ORANGE, up: 'rgba(36,182,138,0.7)', down: 'rgba(228,93,104,0.7)' },
     compute: (bars, p) => {
-      const o = emptyOutput(bars.length); const m = ta.macd(src(bars, p.source), p.fast, p.slow, p.signal);
+      const o = emptyOutput(bars.length); const m = ta.macd(src(bars, p.source), len(p.fast, 12), len(p.slow, 26), len(p.signal, 9));
       o.plots.push({ id: 'hist', title: 'Histogram', values: m.hist, color: '', colors: m.hist.map((h) => (h >= 0 ? '$up' : '$down')), style: 'histogram', pane: 'separate' });
       o.plots.push(line('macd', 'MACD', m.line, '', 'separate'), line('signal', 'Signal', m.signal, '', 'separate'));
       return o;
@@ -111,35 +175,36 @@ export const BUILTINS: IndicatorDef[] = [
   },
   {
     id: 'stoch', name: 'Stochastic', shortName: 'Stoch', overlay: false,
-    inputs: [int('k', '%K length', 14), int('smooth', '%K smoothing', 3), int('d', '%D length', 3)], colors: { k: '#2f9bff', d: '#ff9f43' },
+    inputs: [int('k', '%K length', 14), int('smooth', '%K smoothing', 3), int('d', '%D length', 3)], colors: { k: INFO, d: ORANGE },
     compute: (bars, p) => {
-      const o = emptyOutput(bars.length); const s = ta.stoch(bars, p.k, p.smooth, p.d);
+      const o = emptyOutput(bars.length); const s = ta.stoch(bars, len(p.k, 14), len(p.smooth, 3), len(p.d, 3));
       o.plots.push(line('k', '%K', s.k, '', 'separate'), line('d', '%D', s.d, '', 'separate'));
-      o.hlines.push({ price: 80, title: '80', color: '#6b6b76' }, { price: 20, title: '20', color: '#6b6b76' });
+      o.hlines.push({ price: 80, title: '80', color: MUTED }, { price: 20, title: '20', color: MUTED });
       return o;
     },
   },
   {
     id: 'cci', name: 'Commodity Channel Index', shortName: 'CCI', overlay: false,
-    inputs: [int('length', 'Length', 20)], colors: { cci: '#22b07d' },
+    inputs: [int('length', 'Length', 20)], colors: { cci: UP },
     compute: (bars, p) => {
-      const o = emptyOutput(bars.length); o.plots.push(line('cci', `CCI ${p.length}`, ta.cci(bars, p.length), '', 'separate'));
-      o.hlines.push({ price: 100, title: '+100', color: '#6b6b76' }, { price: -100, title: '-100', color: '#6b6b76' });
+      const o = emptyOutput(bars.length); const l = len(p.length, 20);
+      o.plots.push(line('cci', `CCI ${l}`, ta.cci(bars, l), '', 'separate'));
+      o.hlines.push({ price: 100, title: '+100', color: MUTED }, { price: -100, title: '-100', color: MUTED });
       return o;
     },
   },
   {
     id: 'atr', name: 'Average True Range', shortName: 'ATR', overlay: false,
-    inputs: [int('length', 'Length', 14)], colors: { atr: '#e5484d' },
-    compute: (bars, p) => { const o = emptyOutput(bars.length); o.plots.push(line('atr', `ATR ${p.length}`, ta.atr(bars, p.length), '', 'separate')); return o; },
+    inputs: [int('length', 'Length', 14)], colors: { atr: DOWN },
+    compute: (bars, p) => { const o = emptyOutput(bars.length); const l = len(p.length, 14); o.plots.push(line('atr', `ATR ${l}`, ta.atr(bars, l), '', 'separate')); return o; },
   },
   {
     id: 'adx', name: 'ADX / DMI', shortName: 'ADX', overlay: false,
-    inputs: [int('length', 'Length', 14)], colors: { adx: '#e8c25a', plus: '#22b07d', minus: '#e5484d' },
+    inputs: [int('length', 'Length', 14)], colors: { adx: GOLD, plus: UP, minus: DOWN },
     compute: (bars, p) => {
-      const o = emptyOutput(bars.length); const a = ta.adx(bars, p.length);
+      const o = emptyOutput(bars.length); const a = ta.adx(bars, len(p.length, 14));
       o.plots.push(line('adx', 'ADX', a.adx, '', 'separate'), line('plus', '+DI', a.plusDI, '', 'separate'), line('minus', '-DI', a.minusDI, '', 'separate'));
-      o.hlines.push({ price: 25, title: '25', color: '#6b6b76' });
+      o.hlines.push({ price: 25, title: '25', color: MUTED });
       return o;
     },
   },
@@ -152,7 +217,7 @@ export function defaultParams(def: { inputs: InputDef[] }): Record<string, any> 
 }
 
 /** Resolve plot colors: '' -> instance/default color by plot id; '$key' -> named color key. */
-export function resolveColors(plots: PlotOutput[], colors: Record<string, string>, fallback: string[] = ['#e8c25a', '#6b8afd', '#22b07d', '#e5484d', '#c678dd']) {
+export function resolveColors(plots: PlotOutput[], colors: Record<string, string>, fallback: string[] = [GOLD, INFO, UP, DOWN, VIOLET]) {
   plots.forEach((pl, i) => {
     if (!pl.color || pl.color.startsWith('$')) pl.color = colors[pl.color ? pl.color.slice(1) : pl.id] ?? colors[pl.id] ?? fallback[i % fallback.length];
     if (pl.colors) pl.colors = pl.colors.map((c) => (c && c.startsWith('$') ? colors[c.slice(1)] ?? c : c));

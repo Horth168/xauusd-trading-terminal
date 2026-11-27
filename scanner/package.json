@@ -1,9 +1,9 @@
 {
-  "name": "xauusd-ai-scanner",
+  "name": "aurex-scanner",
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "description": "Always-on XAUUSD analysis scanner: reads the local Exness MT5 bridge, stores signals in Firestore, sends Web Push. Analysis only \u00e2\u20ac\u201d never trades.",
+  "description": "Optional always-on AUREX scanner: reads Twelve Data or Pyth, stores AI signals in Firestore, sends Web Push. Analysis only - never trades.",
   "scripts": {
     "start": "tsx index.ts",
     "vapid": "web-push generate-vapid-keys --json",

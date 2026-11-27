@@ -1,3 +1,4 @@
+import { AurexLogo } from '../components/Brand';
 import { useEffect, useState, type FormEvent } from 'react';
 import {
   GoogleAuthProvider, browserLocalPersistence, browserSessionPersistence, createUserWithEmailAndPassword, getRedirectResult,
@@ -127,21 +128,19 @@ export default function LoginPage() {
     <div className="relative flex h-full overflow-y-auto bg-ink-950">
       {/* Ambient background */}
       <div className="pointer-events-none absolute inset-0 overflow-hidden">
-        <div className="absolute -top-40 left-1/2 h-[520px] w-[520px] -translate-x-1/2 rounded-full bg-gold-500/[0.07] blur-[120px]" />
+        <div className="absolute -top-40 left-1/2 h-[520px] w-[520px] -translate-x-1/2 rounded-full bg-gold-400/[0.06] blur-[120px]" />
         <div className="absolute inset-0 bg-[linear-gradient(rgba(255,255,255,0.02)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.02)_1px,transparent_1px)] bg-[size:48px_48px] [mask-image:radial-gradient(ellipse_at_top,black,transparent_70%)]" />
       </div>
 
       {/* Brand panel (desktop) */}
       <aside className="relative hidden w-[46%] max-w-[640px] flex-col justify-between border-r border-white/5 p-12 lg:flex">
-        <div className="flex items-center gap-3">
-          <img src="/icon.svg" alt="" className="h-9 w-9" />
-          <span className="text-[15px] font-semibold tracking-tight text-ink-100">XAU Terminal</span>
-        </div>
+        <AurexLogo size={34} />
         <div className="animate-in">
-          <h2 className="text-4xl font-semibold leading-tight tracking-tight text-ink-100">Your gold trading,<br /><span className="bg-gradient-to-r from-gold-300 to-gold-500 bg-clip-text text-transparent">all in one place.</span></h2>
-          <p className="mt-4 max-w-md text-[15px] leading-relaxed text-ink-400">Live XAUUSD charts, your own indicators, honest backtests and a private journal that follows you from desk to phone.</p>
+          <div className="eyebrow text-gold-400">XAU/USD intelligence</div>
+          <h2 className="mt-3 font-display text-[42px] font-semibold leading-[1.08] tracking-tight text-ink-100">Read the gold market<br /><span className="text-gold-300">with discipline.</span></h2>
+          <p className="mt-4 max-w-md text-[15px] leading-relaxed text-ink-400">Independent XAU/USD data, a deterministic AI analyst, honest backtests and a private journal of every trade you take — on desk and phone.</p>
           <ul className="mt-8 space-y-3 text-sm text-ink-300">
-            {['Exness MT5 prices via your private bridge', 'Backtests on real candles — no look-ahead', 'Journal, deposits and P&L kept separate'].map((t) => (
+            {['Independent spot data — no broker or MT5 needed', 'Signals only when every rule is met — otherwise WAIT', 'Analysis only: AUREX never places a trade'].map((t) => (
               <li key={t} className="flex items-center gap-3"><span className="flex h-6 w-6 items-center justify-center rounded-full bg-gold-500/10 text-gold-400"><Check size={14} /></span>{t}</li>
             ))}
           </ul>
@@ -153,8 +152,9 @@ export default function LoginPage() {
       <main className="relative flex min-h-full flex-1 items-start justify-center sm:items-center px-5 pb-[calc(28px+var(--safe-bottom))] pt-[calc(44px+var(--safe-top))]">
         <div className="w-full max-w-[400px]">
           <div className="mb-8 flex flex-col items-center text-center lg:hidden">
-            <img src="/icon.svg" alt="" className="h-14 w-14 rounded-2xl shadow-[0_8px_30px_-8px_rgba(212,167,44,0.45)]" />
-            <span className="mt-3 text-sm font-semibold text-ink-200">XAU Terminal</span>
+            <img src="/apple-touch-icon-180x180.png" alt="" className="h-14 w-14 rounded-2xl shadow-[0_10px_30px_-10px_rgba(214,182,109,0.5)]" />
+            <span className="mt-3 font-display text-base font-semibold tracking-[0.28em] text-ink-100">AUREX</span>
+            <span className="mt-1 text-[10px] font-medium tracking-[0.3em] text-ink-400">AI GOLD ANALYTICS</span>
           </div>
 
           <div key={mode} className="animate-in">
@@ -162,7 +162,7 @@ export default function LoginPage() {
               <button className="mb-4 inline-flex items-center gap-1.5 text-sm text-ink-400 transition-colors hover:text-ink-100" onClick={() => setMode('signin')}><ArrowLeft size={16} /> Back to sign in</button>
             )}
             <h1 className="text-[26px] font-semibold tracking-tight text-ink-100">{mode === 'signin' ? 'Welcome back' : mode === 'register' ? 'Create your account' : 'Reset password'}</h1>
-            <p className="mt-1.5 text-[15px] text-ink-400">{mode === 'signin' ? 'Sign in to continue to your terminal.' : mode === 'register' ? 'One account for your PC and phone.' : 'We’ll email you a link to choose a new password.'}</p>
+            <p className="mt-1.5 text-[15px] text-ink-400">{mode === 'signin' ? 'Sign in to continue to AUREX.' : mode === 'register' ? 'One account for your PC and phone.' : 'We’ll email you a link to choose a new password.'}</p>
           </div>
 
           {mode !== 'reset' && (
@@ -219,7 +219,7 @@ export default function LoginPage() {
             {mode !== 'reset' && (
               <div className="flex items-center justify-between pt-1">
                 <label className="flex cursor-pointer select-none items-center gap-2.5 text-sm text-ink-300">
-                  <span className={`flex h-5 w-5 items-center justify-center rounded-md border transition-all duration-150 ${remember ? 'border-gold-500 bg-gold-500 text-ink-950' : 'border-ink-500 bg-transparent'}`}>
+                  <span className={`flex h-5 w-5 items-center justify-center rounded-md border transition-all duration-150 ${remember ? 'border-gold-500 bg-gold-500 text-obsidian' : 'border-ink-500 bg-transparent'}`}>
                     {remember && <Check size={14} strokeWidth={3} />}
                   </span>
                   <input type="checkbox" className="sr-only" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
@@ -233,7 +233,7 @@ export default function LoginPage() {
             {info && <div className="animate-in rounded-xl border border-up/30 bg-up/10 px-4 py-3 text-sm text-up">{info}</div>}
 
             <button type="submit" disabled={!!busy}
-              className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-b from-gold-400 to-gold-500 text-[15px] font-semibold text-ink-950 shadow-[0_1px_0_rgba(255,255,255,0.3)_inset,0_10px_30px_-10px_rgba(212,167,44,0.6)] transition-all duration-150 hover:brightness-110 active:scale-[0.98] disabled:opacity-60">
+              className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#D6B66D] hover:bg-[#E2C584] text-[15px] font-semibold text-obsidian shadow-[0_1px_0_rgba(255,255,255,0.3)_inset,0_10px_30px_-10px_rgba(214,182,109,0.55)] transition-all duration-150 active:scale-[0.98] disabled:opacity-60">
               {busy === 'email' && <Loader2 size={18} className="animate-spin" />}
               {mode === 'signin' ? 'Sign in' : mode === 'register' ? 'Create account' : 'Send reset link'}
             </button>

@@ -86,7 +86,11 @@ TA (all causal — value[i] uses bars 0..i only)
   ta.sma ema rma wma stdev highest lowest change (src, len)
   ta.atr(len)  ta.trueRange()  ta.cci(len)  ta.adx(len) -> {adx, plusDI, minusDI}
   ta.stoch(k, smooth, d) -> {k, d}   ta.supertrend(len, mult) -> {line, dir}
-  ta.vwap()  ta.ichimoku(9, 26, 52, 26)  ta.heikinAshi() -> bars
+  ta.vwap()  (NaN when the feed has no volume — check ta.hasVolume())
+  ta.ichimoku(9, 26, 52, 26)  ta.heikinAshi() -> bars
+  ta.donchian(len) -> {upper, basis, lower}
+  ta.pivots('D'|'W') -> {p, r1, r2, r3, s1, s2, s3}   (from the previous completed day/week)
+  ta.fibRetracement(lookback) -> {ratios, values[], high, low, up}
   ta.rsi(src, len)   ta.macd(src, f, s, sig) -> {line, signal, hist}
   ta.bollinger(src, len, mult) -> {basis, upper, lower}
   ta.crossover(a, b, i) / ta.crossunder(a, b, i)   (b may be a number)
@@ -100,6 +104,7 @@ OUTPUT
   alert(i, message)                    // fires when bar i is the latest CLOSED bar
   strategy.entry('long'|'short', i, { sl, tp })   // filled at next bar open
   strategy.exit('long'|'short'|'all', i)
+  note(message)                        // short note shown in the chart legend (e.g. 'needs volume data')
   log(...values)   nz(x, 0)   na(x)
 
 RULES

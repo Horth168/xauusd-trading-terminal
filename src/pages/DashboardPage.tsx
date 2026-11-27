@@ -1,21 +1,126 @@
+import { useMemo, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Bell, BellOff, Bot, ChevronRight, Loader2, RefreshCw, Server, Sparkles } from 'lucide-react';
+import { ArrowDownRight, ArrowUpRight, BellRing, Bot, CalendarDays, ChevronRight, Loader2, MessageSquareText, Plus, Radar, RefreshCw } from 'lucide-react';
 import { useFeed } from '../market/feed';
+import { providerLabel } from '../market/providers/labels';
+import { fmtAge } from '../market/constants';
 import { useSettings } from '../store/settings';
+import { useCollection } from '../lib/db';
+import { dayKey, fmtDate, fmtDateTime, fmtTime } from '../lib/time';
+import { num, pct, pnlClass, signedUsd } from '../lib/format';
 import { useLiveAnalysis } from '../ai/ui/useLiveAnalysis';
-import { BiasPill, DecisionBadge, PlanCard, ScoreBars, StatusBadge } from '../ai/ui/components';
-import { FeedBadge } from '../components/FeedStatus';
-import { fmtDateTime, fmtTime } from '../lib/time';
-import { num } from '../lib/format';
+import { BiasPill, DecisionBadge, PlanCard, StatusBadge } from '../ai/ui/components';
+import { displayStatus, reportDisplayStatus } from '../ai/signals';
 import { reportSummary } from '../ai/explain';
 import { useAiOverlay } from '../ai/ui/overlayStore';
+import { ASSISTANT_QUESTIONS } from '../ai/answers';
+import { groupPnl, netOf, splitCashflows, summarize, periodRange, type AccountBalance, type CashFlow, type JournalTrade } from '../journal/stats';
+import { byStrategy, bestWorst, heatAlpha, monthGrid, monthSummary, NO_STRATEGY, compactSigned } from '../journal/analytics';
+import { EquityChart, PnlBars } from '../components/charts';
+import { FeedBadge } from '../components/FeedStatus';
+import type { AlertDoc } from '../alerts/engine';
 
-function Tile({ label, value, sub, tone }: { label: string; value: React.ReactNode; sub?: React.ReactNode; tone?: string }) {
+/**
+ * AUREX landing dashboard. Every number comes from real records (journal, signals, alerts) or the live feed; empty
+ * states are shown instead of placeholders. Trading P&L never includes deposits/withdrawals.
+ */
+
+function Kpi({ label, value, sub, tone, to }: { label: string; value: ReactNode; sub?: ReactNode; tone?: string; to?: string }) {
+  const body = (
+    <>
+      <div className="eyebrow">{label}</div>
+      <div className={`num mt-1.5 truncate text-[22px] font-semibold leading-tight ${tone ?? 'text-ink-100'}`}>{value}</div>
+      {sub && <div className="mt-1 truncate text-[11.5px] text-ink-400">{sub}</div>}
+    </>
+  );
+  return to
+    ? <Link to={to} className="card block p-4 transition-colors hover:border-white/15">{body}</Link>
+    : <div className="card p-4">{body}</div>;
+}
+
+function Panel({ title, icon, action, children, className = '' }: { title: string; icon?: ReactNode; action?: ReactNode; children: ReactNode; className?: string }) {
   return (
-    <div className="rounded-2xl border border-white/5 bg-white/[0.03] px-4 py-3">
-      <div className="text-[11px] font-medium uppercase tracking-wider text-ink-400">{label}</div>
-      <div className={`mt-1 truncate text-lg font-semibold tabular-nums ${tone ?? 'text-ink-100'}`}>{value}</div>
-      {sub && <div className="mt-0.5 truncate text-[11px] text-ink-400">{sub}</div>}
+    <section className={`card min-w-0 p-4 md:p-5 ${className}`}>
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <h2 className="flex items-center gap-2 text-[15px] font-semibold text-ink-100">{icon}{title}</h2>
+        {action}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+const MoreLink = ({ to, children = 'View all' }: { to: string; children?: ReactNode }) => (
+  <Link to={to} className="flex items-center gap-0.5 text-xs font-medium text-gold-300 hover:text-gold-200">{children}<ChevronRight size={14} /></Link>
+);
+
+function MarketHero() {
+  const tick = useFeed((s) => s.tick);
+  const status = useFeed((s) => s.status);
+  const source = useFeed((s) => s.source);
+  const age = useFeed((s) => s.ageSec);
+  const ref = useFeed((s) => s.dayRef);
+  const hours = useFeed((s) => s.hours);
+  const tz = useSettings((s) => s.timezone);
+  const change = tick && ref ? tick.bid - ref.close : null;
+  const changePct = change != null && ref ? (change / ref.close) * 100 : null;
+  const up = (change ?? 0) >= 0;
+  return (
+    <div className="min-w-0">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="text-sm font-semibold tracking-wide text-ink-200">XAU/USD</span>
+        <span className="text-xs text-ink-400">Gold spot · {providerLabel(source)}</span>
+      </div>
+      <div className="mt-1 flex flex-wrap items-end gap-x-4 gap-y-1">
+        <span className="num text-[40px] font-semibold leading-none tracking-tight text-ink-100 md:text-5xl">{tick ? num(tick.bid, 2) : '—'}</span>
+        {change != null && changePct != null ? (
+          <span className={`num mb-1 flex items-center gap-1 text-sm font-medium ${up ? 'text-up' : 'text-down'}`}>
+            {up ? <ArrowUpRight size={16} /> : <ArrowDownRight size={16} />}{up ? '+' : ''}{num(change, 2)} ({up ? '+' : ''}{changePct.toFixed(2)}%)
+          </span>
+        ) : <span className="mb-1 text-xs text-ink-400">daily change needs candle data</span>}
+      </div>
+      <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-ink-400">
+        <FeedBadge compact />
+        <span>{hours ? (hours.open ? 'Market open' : 'Market closed') : 'Market hours unknown'}</span>
+        {tick && <span>Updated {fmtTime(tick.time / 1000, tz, true)}{age != null ? ` · ${fmtAge(age)} ago` : ''}</span>}
+      </div>
+      {(status.state === 'stale' || status.state === 'offline') && (
+        <p className="mt-3 rounded-xl bg-down/10 px-3 py-2 text-xs text-down">{status.detail} — analysis cannot confirm entries until fresh data arrives.</p>
+      )}
+      <p className="mt-3 text-[11px] text-ink-500">Independent spot price — your broker's XAUUSD CFD quote can differ.</p>
+    </div>
+  );
+}
+
+function CalendarPreview({ trades }: { trades: JournalTrade[] }) {
+  const tz = useSettings((s) => s.timezone);
+  const ym = dayKey(Date.now() / 1000, tz).slice(0, 7);
+  const ms = useMemo(() => monthSummary(trades, ym, tz), [trades, ym, tz]);
+  const grid = monthGrid(ym);
+  const today = dayKey(Date.now() / 1000, tz);
+  return (
+    <div>
+      <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-medium text-ink-500">{['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d, i) => <span key={i}>{d}</span>)}</div>
+      <div className="mt-1 grid grid-cols-7 gap-1">
+        {grid.flat().map((day, i) => {
+          if (!day) return <span key={i} />;
+          const d = ms.days.get(day);
+          const a = d ? heatAlpha(d.pnl, ms.maxAbs) : 0;
+          const bg = d && d.pnl !== 0 ? `rgb(var(--${d.pnl > 0 ? 'up' : 'down'}) / ${a})` : undefined;
+          return (
+            <Link key={day} to="/calendar" title={d ? `${day}: ${signedUsd(d.pnl)} · ${d.count} trades` : day}
+              className={`flex aspect-square items-center justify-center rounded-md text-[11px] ${d ? 'font-semibold text-ink-100' : 'bg-white/[0.03] text-ink-500'} ${day === today ? 'ring-1 ring-gold-400' : ''}`}
+              style={bg ? { background: bg } : d ? { background: 'rgb(var(--ink-700))' } : undefined}>
+              {Number(day.slice(8))}
+            </Link>
+          );
+        })}
+      </div>
+      <div className="mt-3 grid grid-cols-3 gap-2 text-center text-[11px]">
+        <div><div className="text-ink-400">Net</div><div className={`num font-semibold ${pnlClass(ms.totalNet)}`}>{compactSigned(ms.totalNet)}</div></div>
+        <div><div className="text-ink-400">Green / red days</div><div className="num font-semibold text-ink-100">{ms.winningDays} / {ms.losingDays}</div></div>
+        <div><div className="text-ink-400">Trades</div><div className="num font-semibold text-ink-100">{ms.totalTrades}</div></div>
+      </div>
     </div>
   );
 }
@@ -23,102 +128,172 @@ function Tile({ label, value, sub, tone }: { label: string; value: React.ReactNo
 export default function DashboardPage() {
   const nav = useNavigate();
   const tz = useSettings((s) => s.timezone);
-  const tick = useFeed((s) => s.tick);
-  const prev = useFeed((s) => s.prevBid);
-  const status = useFeed((s) => s.status);
-  const digits = useFeed((s) => s.symbol.digits);
   const a = useLiveAnalysis();
   const r = a.report;
-  const lastConfirmed = a.signals.find((s) => s.status === 'CONFIRMED' || s.outcome !== 'PENDING_ENTRY');
-  const notifOn = typeof Notification !== 'undefined' && Notification.permission === 'granted';
-  const spread = tick?.ask != null ? tick.ask - tick.bid : null;
-  const m15 = r?.candidates.filter((c) => c.status !== 'WATCHING').map((c) => `${c.strategy} ${c.side}`)[0];
+  const trades = useCollection<JournalTrade>('trades');
+  const cash = useCollection<CashFlow | AccountBalance>('cashflows');
+  const alerts = useCollection<AlertDoc>('alerts');
+
+  const j = useMemo(() => {
+    const list = trades.items;
+    const [d0, d1] = periodRange('today', tz);
+    const [m0, m1] = periodRange('thisMonth', tz);
+    const inRange = (t: JournalTrade, f: number, to: number) => t.date >= f && t.date < to;
+    const today = summarize(list.filter((t) => inRange(t, d0, d1)), tz);
+    const month = summarize(list.filter((t) => inRange(t, m0, m1)), tz);
+    const all = summarize(list, tz);
+    const strategies = byStrategy(list);
+    const { best } = bestWorst(strategies, [NO_STRATEGY]);
+    const sorted = [...list].sort((x, y) => x.date - y.date);
+    let cum = 0;
+    const curve = sorted.map((t) => { cum += netOf(t); return { label: fmtDate(t.date, tz), equity: Math.round(cum * 100) / 100 }; });
+    const monthly = groupPnl(list, tz, 'month').slice(-12).map((g) => ({ label: g.label, pnl: Math.round(g.pnl * 100) / 100 }));
+    const recent = [...list].sort((x, y) => y.date - x.date).slice(0, 5);
+    const { flows } = splitCashflows(cash.items);
+    return { today, month, all, best, curve, monthly, recent, flowCount: flows.length };
+  }, [trades.items, cash.items, tz]);
+
+  const recentSignals = a.signals.slice(0, 4);
+  const priceAlerts = alerts.items.filter((x) => x.active && x.kind === 'price' && x.price != null).slice(0, 4);
+  const tick = useFeed((s) => s.tick);
+  const noTrades = !trades.loading && trades.items.length === 0;
 
   return (
-    <div className="mx-auto max-w-6xl space-y-4">
-      {/* Price header */}
-      <div className="card relative overflow-hidden p-5">
-        <div className="pointer-events-none absolute -right-20 -top-24 h-64 w-64 rounded-full bg-gold-500/10 blur-3xl" />
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2 text-sm font-semibold text-ink-300">XAUUSD <span className="text-ink-500">· Gold</span></div>
-            <div className={`mt-1 text-4xl font-bold tabular-nums tracking-tight ${tick && prev != null && tick.bid < prev ? 'text-down' : 'text-ink-100'}`}>{tick ? num(tick.bid, Math.min(digits, 3)) : '—'}</div>
-            <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 font-mono text-sm text-ink-300">
-              <span>Bid <b className="text-ink-100">{tick ? num(tick.bid, Math.min(digits, 3)) : '—'}</b></span>
-              <span>Ask <b className="text-[#7cc0ff]">{tick?.ask != null ? num(tick.ask, Math.min(digits, 3)) : 'n/a'}</b></span>
-              <span>Spread <b className="text-ink-100">{spread != null ? `${num(spread, Math.min(digits, 3))} (${Math.round(spread * 10 ** digits)} pts)` : 'n/a'}</b></span>
+    <div className="mx-auto max-w-7xl space-y-4 md:space-y-5">
+      {/* Top: market + AI decision */}
+      <div className="grid gap-4 md:gap-5 lg:grid-cols-[1.25fr_1fr]">
+        <section className="card relative overflow-hidden p-5 md:p-6">
+          <div className="pointer-events-none absolute -right-24 -top-28 h-72 w-72 rounded-full bg-gold-400/[0.07] blur-3xl" />
+          <MarketHero />
+          <div className="mt-5 border-t border-white/5 pt-4">
+            <div className="eyebrow mb-2">Market trend · AI analyst</div>
+            <div className="grid grid-cols-3 gap-2">
+              <BiasPill tf="D1" label="direction" bias={r?.biases.D1} />
+              <BiasPill tf="H4" label="structure" bias={r?.biases.H4} />
+              <BiasPill tf="H1" label="bias" bias={r?.biases.H1} />
             </div>
           </div>
-          <div className="flex flex-col items-end gap-2">
-            <FeedBadge />
-            <button className="btn" onClick={a.run} disabled={a.running}>{a.running ? <Loader2 size={15} className="animate-spin" /> : <RefreshCw size={15} />} Analyze now</button>
-          </div>
-        </div>
-        {status.state !== 'live' && <p className="mt-3 rounded-xl bg-gold-500/10 px-3 py-2 text-xs text-gold-300">Not on live Exness data — analysis is informational and cannot confirm an entry.</p>}
-      </div>
+        </section>
 
-      {/* Bias & status tiles */}
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <BiasPill tf="H4" label="trend" bias={r?.biases.H4} />
-        <BiasPill tf="H1" label="bias" bias={r?.biases.H1} />
-        <div className="rounded-2xl border border-white/5 bg-white/[0.03] px-3 py-2.5"><div className="text-[11px] font-medium uppercase tracking-wider text-ink-400">M15 · setup</div><div className="mt-1 truncate text-sm font-semibold text-ink-100">{m15 ?? 'No setup forming'}</div></div>
-        <div className="rounded-2xl border border-white/5 bg-white/[0.03] px-3 py-2.5"><div className="text-[11px] font-medium uppercase tracking-wider text-ink-400">{r?.entryTf ?? 'M5'} · entry</div><div className="mt-1 flex items-center gap-2">{r ? <StatusBadge status={r.status} /> : <span className="text-sm text-ink-400">—</span>}</div></div>
-      </div>
-
-      <div className="grid gap-4 lg:grid-cols-[1.4fr_1fr]">
-        {/* AI signal status */}
-        <div className="card p-5">
-          <div className="mb-3 flex items-center justify-between gap-2">
-            <h2 className="flex items-center gap-2 font-semibold text-ink-100"><Sparkles size={18} className="text-gold-400" /> AI signal status</h2>
-            <span className="text-[11px] text-ink-400">{a.origin ?? '—'}{r ? ` · ${fmtTime(r.createdAt, tz)}` : ''}</span>
-          </div>
+        <Panel title="Latest AI analysis" icon={<Bot size={17} className="text-gold-400" />}
+          action={<button className="btn h-8 px-2.5 text-xs" onClick={a.run} disabled={a.running} aria-label="Run analysis">{a.running ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />} Analyze</button>}>
           {!r ? (
-            <p className="text-sm text-ink-400">{a.error ?? (a.running ? 'Analyzing…' : 'Waiting for market data.')}</p>
+            <p className="text-sm text-ink-400">{a.error ?? (a.running ? 'Analysing closed candles…' : 'Waiting for candle data. Configure Twelve Data or Pyth in Settings → Market data.')}</p>
           ) : (
             <>
-              <div className="flex flex-wrap items-center gap-3">
+              <div className="flex flex-wrap items-center gap-2">
                 <DecisionBadge decision={r.decision} large />
-                <div className="min-w-0 flex-1 text-sm text-ink-300">{reportSummary(r)}</div>
+                <StatusBadge status={reportDisplayStatus(r)} />
+                <span className="ml-auto text-[11px] text-ink-400">{a.origin} · {fmtTime(r.createdAt, tz)}</span>
               </div>
-              {r.plan && r.decision !== 'WAIT' && <div className="mt-4 rounded-2xl border border-gold-500/20 bg-gold-500/[0.04] p-3"><PlanCard plan={r.plan} digits={r.market.digits} /></div>}
-              {r.decision === 'WAIT' && r.waitReasons.length > 1 && (
-                <ul className="mt-3 space-y-1">{r.waitReasons.slice(1, 4).map((w, i) => <li key={i} className="text-sm text-ink-400">• {w}</li>)}</ul>
-              )}
-              <div className="mt-4"><ScoreBars score={r.score} min={r.minScore} /></div>
-              <div className="mt-4 flex flex-wrap gap-2">
-                <Link to="/ai" className="btn-gold"><Bot size={15} /> Full AI analysis</Link>
-                <button className="btn" onClick={() => { useAiOverlay.getState().show(r); nav('/chart'); }}>Show on chart</button>
+              <p className="mt-3 line-clamp-3 text-sm text-ink-300">{reportSummary(r)}</p>
+              {r.plan && r.decision !== 'WAIT' && <div className="mt-3 rounded-xl border border-gold-400/20 bg-gold-400/[0.04] p-3"><PlanCard plan={r.plan} digits={r.market.digits} /></div>}
+              <div className="mt-3 flex items-center justify-between text-xs text-ink-400">
+                <span>Confidence score {r.score.total}/100 <span className="text-ink-500">(rule-based, not a win probability)</span></span>
+              </div>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <Link to="/ai" className="btn-gold h-9">Full analysis</Link>
+                <button className="btn h-9" onClick={() => { useAiOverlay.getState().show(r); nav('/chart'); }}>Show on chart</button>
               </div>
             </>
           )}
-        </div>
-
-        <div className="space-y-4">
-          {/* latest signal */}
-          <div className="card p-5">
-            <h2 className="mb-3 font-semibold text-ink-100">Latest confirmed signal</h2>
-            {lastConfirmed ? (
-              <button className="w-full text-left" onClick={() => nav(`/signals/${encodeURIComponent(lastConfirmed.id)}`)}>
-                <div className="flex items-center gap-2"><DecisionBadge decision={lastConfirmed.side} /><StatusBadge status={lastConfirmed.status === 'CONFIRMED' ? lastConfirmed.outcome : lastConfirmed.status} /><span className="ml-auto text-xs text-ink-400">{fmtDateTime(lastConfirmed.createdAt, tz)}</span></div>
-                <div className="mt-2 font-mono text-sm text-ink-200">Entry {num(lastConfirmed.plan.entryLow)}–{num(lastConfirmed.plan.entryHigh)} · SL {num(lastConfirmed.plan.sl)} · TP1 {num(lastConfirmed.plan.tp1)}</div>
-                <div className="mt-1 flex items-center justify-between text-xs text-ink-400"><span>{lastConfirmed.strategyName} · {lastConfirmed.entryTf} · score {lastConfirmed.score.total}</span><ChevronRight size={16} /></div>
-              </button>
-            ) : <p className="text-sm text-ink-400">No confirmed signals yet. The analyst only confirms when every mandatory rule is met — waiting is normal.</p>}
-          </div>
-          {/* system status */}
-          <div className="grid grid-cols-2 gap-2">
-            <Tile label="Background scanner" value={a.scannerOnline ? 'Online' : 'Offline'} tone={a.scannerOnline ? 'text-up' : 'text-ink-300'} sub={a.scanner?.lastScan ? `last scan ${fmtTime(a.scanner.lastScan, tz)}` : 'not running'} />
-            <Tile label="Notifications" value={notifOn ? 'Enabled' : 'Off'} tone={notifOn ? 'text-up' : 'text-ink-300'} sub={<Link to="/notifications" className="text-gold-400">{notifOn ? 'settings' : 'enable'}</Link>} />
-            <Tile label="Last analysis" value={r ? fmtTime(r.createdAt, tz) : '—'} sub={r ? `candle ${fmtTime(r.barTime, tz)}` : ''} />
-            <Tile label="Data source" value={r?.market.source === 'mt5' ? 'Exness MT5' : r?.market.source === 'twelvedata' ? 'Twelve Data' : '—'} tone={r?.market.live ? 'text-up' : 'text-gold-300'} sub={r?.market.live ? 'live' : 'not live'} />
-          </div>
-          {!a.scannerOnline && (
-            <Link to="/notifications" className="flex items-center gap-3 rounded-2xl border border-white/5 bg-white/[0.03] p-3 text-sm text-ink-300 transition-colors hover:bg-white/[0.05]">
-              <Server size={18} className="text-gold-400" /><span className="flex-1">Start the background scanner to get signals while the app is closed.</span>{notifOn ? <Bell size={16} /> : <BellOff size={16} />}
-            </Link>
-          )}
-        </div>
+        </Panel>
       </div>
+
+      {/* KPI cards */}
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+        <Kpi label="Today's P&L" value={signedUsd(j.today.netPnl)} tone={pnlClass(j.today.netPnl)} sub={`${j.today.totalTrades} trades`} to="/journey" />
+        <Kpi label="This month" value={signedUsd(j.month.netPnl)} tone={pnlClass(j.month.netPnl)} sub={`${j.month.totalTrades} trades`} to="/calendar" />
+        <Kpi label="Total net P&L" value={signedUsd(j.all.netPnl)} tone={pnlClass(j.all.netPnl)} sub="trading only · excl. deposits" to="/analytics" />
+        <Kpi label="Win rate" value={j.all.totalTrades ? pct(j.all.winRate) : '—'} sub={`${j.all.wins}W · ${j.all.losses}L`} to="/analytics" />
+        <Kpi label="Total trades" value={j.all.totalTrades} sub={j.all.totalTrades ? `PF ${Number.isFinite(j.all.profitFactor) ? j.all.profitFactor.toFixed(2) : '∞'}` : 'none recorded'} to="/journey" />
+        <Kpi label="Best strategy" value={j.best ? <span className="font-sans text-base">{j.best.key}</span> : '—'} sub={j.best ? `${signedUsd(j.best.pnl)} · ${j.best.count} trades` : 'tag trades with a strategy'} to="/analytics" />
+      </div>
+
+      {noTrades && (
+        <div className="card flex flex-wrap items-center gap-3 p-4 text-sm text-ink-300">
+          <span className="flex-1">Your journal is empty. Record the trades you take on your broker to unlock P&L, the calendar and analytics.</span>
+          <Link to="/journey" className="btn-gold"><Plus size={15} /> Record a trade</Link>
+        </div>
+      )}
+
+      {/* Visuals */}
+      <div className="grid gap-4 md:gap-5 lg:grid-cols-[1.6fr_1fr]">
+        <Panel title="Equity curve" action={<MoreLink to="/analytics">Analytics</MoreLink>}>
+          {j.curve.length > 1 ? <EquityChart data={j.curve} height={240} showBalance={false} /> : <p className="py-12 text-center text-sm text-ink-400">Cumulative trading P&L appears after two recorded trades.</p>}
+        </Panel>
+        <Panel title="This month" icon={<CalendarDays size={16} className="text-gold-400" />} action={<MoreLink to="/calendar">Calendar</MoreLink>}>
+          <CalendarPreview trades={trades.items} />
+        </Panel>
+      </div>
+
+      <div className="grid gap-4 md:gap-5 lg:grid-cols-[1fr_1fr]">
+        <Panel title="Monthly P&L" action={<MoreLink to="/analytics" />}>
+          {j.monthly.length ? <PnlBars data={j.monthly} height={220} /> : <p className="py-12 text-center text-sm text-ink-400">No closed trades yet.</p>}
+        </Panel>
+        <Panel title="Recent AI signals" icon={<Radar size={16} className="text-gold-400" />} action={<MoreLink to="/signals" />}>
+          {recentSignals.length ? (
+            <ul className="divide-y divide-white/5">
+              {recentSignals.map((s) => (
+                <li key={s.id}>
+                  <button className="flex w-full items-center gap-3 py-2.5 text-left" onClick={() => nav(`/signals/${encodeURIComponent(s.id)}`)}>
+                    <DecisionBadge decision={s.side} />
+                    <div className="min-w-0 flex-1">
+                      <div className="num truncate text-[13px] text-ink-200">{num(s.plan.entryRef)} · SL {num(s.plan.sl)} · TP1 {num(s.plan.tp1)}</div>
+                      <div className="truncate text-[11px] text-ink-400">{s.strategyName} · {s.entryTf} · {fmtDateTime(s.createdAt, tz)}</div>
+                    </div>
+                    <StatusBadge status={displayStatus(s)} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : <p className="py-8 text-center text-sm text-ink-400">No confirmed signals yet. The analyst only confirms when every rule is met — WAIT is normal.</p>}
+        </Panel>
+      </div>
+
+      <div className="grid gap-4 md:gap-5 lg:grid-cols-3">
+        <Panel title="Recent trades" action={<MoreLink to="/journey" />}>
+          {j.recent.length ? (
+            <ul className="divide-y divide-white/5">
+              {j.recent.map((t) => (
+                <li key={t.id} className="flex items-center gap-3 py-2.5 text-sm">
+                  <span className={`w-10 shrink-0 rounded-md py-0.5 text-center text-[11px] font-semibold ${t.side === 'buy' ? 'bg-up/15 text-up' : 'bg-down/15 text-down'}`}>{t.side.toUpperCase()}</span>
+                  <div className="min-w-0 flex-1"><div className="truncate text-ink-200">{t.strategy || t.instrument || 'XAUUSD'}</div><div className="text-[11px] text-ink-400">{fmtDate(t.date, tz)} · {t.lots} lot</div></div>
+                  <span className={`num font-semibold ${pnlClass(netOf(t))}`}>{signedUsd(netOf(t))}</span>
+                </li>
+              ))}
+            </ul>
+          ) : <p className="py-8 text-center text-sm text-ink-400">No trades recorded.</p>}
+        </Panel>
+
+        <Panel title="Price alerts" icon={<BellRing size={16} className="text-gold-400" />} action={<MoreLink to="/alerts">Manage</MoreLink>}>
+          {priceAlerts.length ? (
+            <ul className="divide-y divide-white/5">
+              {priceAlerts.map((al) => {
+                const dist = tick && al.price != null ? al.price - tick.bid : null;
+                return (
+                  <li key={al.id} className="flex items-center gap-3 py-2.5 text-sm">
+                    <span className="text-ink-400">{al.condition ?? 'cross'}</span>
+                    <span className="num font-semibold text-ink-100">{num(al.price!)}</span>
+                    <span className="ml-auto num text-xs text-ink-400">{dist != null ? `${dist >= 0 ? '+' : ''}${num(dist)} away` : ''}</span>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : <p className="py-8 text-center text-sm text-ink-400">No active price alerts. Create one on the chart or the Alerts page.</p>}
+        </Panel>
+
+        <Panel title="AUREX Assistant" icon={<MessageSquareText size={16} className="text-gold-400" />} action={<MoreLink to="/assistant">Open</MoreLink>}>
+          <p className="mb-3 text-xs text-ink-400">Answers use your real analysis, signals and journal. It never places trades.</p>
+          <div className="flex flex-wrap gap-2">
+            {ASSISTANT_QUESTIONS.slice(0, 5).map((q) => (
+              <Link key={q} to={`/assistant?q=${encodeURIComponent(q)}`} className="rounded-full border border-white/10 px-3 py-1.5 text-xs text-ink-200 transition-colors hover:border-gold-400/40 hover:text-gold-200">{q}</Link>
+            ))}
+          </div>
+          {j.flowCount > 0 && <p className="mt-4 text-[11px] text-ink-500">Deposits/withdrawals are tracked separately on the Funds page and never count as trading P&L.</p>}
+        </Panel>
+      </div>
+      <p className="pb-2 text-center text-[11px] text-ink-500">AUREX is analysis-only. It never places, modifies or closes trades.</p>
     </div>
   );
 }

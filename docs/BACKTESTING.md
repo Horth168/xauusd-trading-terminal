@@ -3,7 +3,7 @@
 **Backtest** (sidebar / bottom bar) → configure → **Run backtest**.
 
 1. **Market & period** — timeframe (M1…MN1) and date range in your timezone. Candles come from the active feed:
-   Exness MT5 history via the bridge (preferred) or Twelve Data (labelled *not Exness*). Downloaded candles are
+   the active market-data provider (Twelve Data or Pyth — independent spot XAU/USD, not your broker's CFD feed). Downloaded candles are
    cached in IndexedDB so re-runs are instant.
 2. **Strategy** — a built-in (EMA crossover, RSI mean reversion, Donchian breakout, Supertrend, MACD cross,
    Bollinger reversion) or any of your own scripts. Edit parameters; choose long/short/both; exit on opposite
@@ -19,7 +19,7 @@
 | | |
 |---|---|
 | Signal timing | Indicators computed on bar close (causal); orders fill at **next bar open** — no look-ahead |
-| Prices | Candles are **bid** (as MT5). Longs buy at ask = bid + spread, sell at bid. Shorts sell at bid; their SL/TP trigger on ask |
+| Prices | Spot candles have no bid/ask; they are treated as **bid** and your spread input is added for asks. Longs buy at ask = bid + spread, sell at bid. Shorts sell at bid; their SL/TP trigger on ask |
 | Stops | Fill at the stop − slippage; if a bar **gaps** past the stop, fill at the open |
 | Targets | Limit fills at the level |
 | Same-candle SL & TP | Unknown with OHLC data → *Pessimistic* (stop first, default), *Optimistic*, or *OHLC path* |

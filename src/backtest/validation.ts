@@ -6,6 +6,7 @@
 import type { Bar } from '../market/types';
 import type { SignalOutput } from '../indicators/types';
 import { runBacktest, type BacktestConfig, type Stats, type Trade } from './engine';
+import { splitIndex } from './analytics';
 
 const slice = (s: SignalOutput, a: number, b: number): SignalOutput => ({
   long: s.long.slice(a, b), short: s.short.slice(a, b), exitLong: s.exitLong.slice(a, b), exitShort: s.exitShort.slice(a, b), sl: s.sl.slice(a, b), tp: s.tp.slice(a, b),
@@ -13,11 +14,17 @@ const slice = (s: SignalOutput, a: number, b: number): SignalOutput => ({
 
 export interface WindowResult { label: string; from: number; to: number; stats: Stats }
 
+/**
+ * In-sample = bars [0, k), out-of-sample = bars [k, n). Signals were computed causally on the full series, so OOS
+ * indicators are warmed up by in-sample history (no look-ahead). Each part starts from the initial balance and any
+ * position open at the boundary is closed there, so no trade spans both parts.
+ */
 export function outOfSample(bars: Bar[], sig: SignalOutput, cfg: BacktestConfig, split = 0.7): { inSample: WindowResult; outSample: WindowResult } {
-  const k = Math.floor(bars.length * split);
-  const a = runBacktest(bars.slice(0, k), slice(sig, 0, k), cfg).stats;
+  const k = splitIndex(bars.length, split);
+  const ratio = k / bars.length;
+  const a = runBacktest(bars.slice(0, k), slice(sig, 0, k), { ...cfg, closeAtEnd: true }).stats;
   const b = runBacktest(bars.slice(k), slice(sig, k, bars.length), cfg).stats;
-  return { inSample: { label: `In-sample (first ${Math.round(split * 100)}%)`, from: bars[0].time, to: bars[k - 1].time, stats: a }, outSample: { label: `Out-of-sample (last ${Math.round((1 - split) * 100)}%)`, from: bars[k].time, to: bars[bars.length - 1].time, stats: b } };
+  return { inSample: { label: `In-sample (first ${Math.round(ratio * 100)}%)`, from: bars[0].time, to: bars[k - 1].time, stats: a }, outSample: { label: `Out-of-sample (last ${Math.round((1 - ratio) * 100)}%)`, from: bars[k].time, to: bars[bars.length - 1].time, stats: b } };
 }
 
 export function walkForward(bars: Bar[], sig: SignalOutput, cfg: BacktestConfig, folds = 5): WindowResult[] {

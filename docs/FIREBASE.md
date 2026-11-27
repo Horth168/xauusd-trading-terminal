@@ -47,7 +47,11 @@ xau_users/{uid}/backtests/{id}     saved backtest results (stats, curve, ≤2000
 xau_users/{uid}/indicators/{id}    your XTS scripts
 xau_users/{uid}/alerts/{id}        alerts
 xau_users/{uid}/drawings/XAUUSD    chart drawings
-xau_users/{uid}/settings/main      layouts, templates, timezone (bridge token is NOT synced)
+xau_users/{uid}/settings/main      layouts, templates, timezone, theme, notification preferences (no secrets)
+xau_users/{uid}/settings/ai        AI analyst configuration
+xau_users/{uid}/ai_conversations/{id}  AUREX AI Assistant conversations
+xau_users/{uid}/presets/{id}       saved chart / indicator presets
+xau_users/{uid}/ai_signals|ai_reports|ai_status|notification_log|push_*  AI signals and notifications
 ```
 
 Queries are single-field (`orderBy createdAt`) so automatic indexes suffice; `firestore.indexes.json` exempts large
@@ -69,3 +73,12 @@ rely on their own defaults.
 
 `firestore.rules`: only `request.auth.uid == uid` can read/write `xau_users/{uid}/…`, only known collections, everything
 else denied. `storage.rules`: owner-only, images < 10 MB.
+
+
+## AUREX upgrade (Nov 2026) — migration notes
+* No data was moved or deleted. Existing trades, cashflows, strategies, backtests, scripts, drawings and settings
+  keep their documents and ids. New fields (e.g. TP3, contract size per trade, P&L override) are optional, so old
+  records render unchanged. Legacy MT5-synced trades keep `source: "mt5"` and show a small "MT5" badge.
+* `settings/main` drops the old bridge URL/token fields when next saved; everything else is kept.
+* `firestore.rules` now allows only the known AUREX collections under `xau_users/{uid}` (owner-only). Merge the
+  `xau_users` block into the shared project's rules — do not overwrite the car-rental rules.

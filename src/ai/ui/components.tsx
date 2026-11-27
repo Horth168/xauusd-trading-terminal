@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ArrowDownRight, ArrowUpRight, ChevronDown, CircleSlash, Clock, ShieldAlert } from 'lucide-react';
-import type { AgentReport, Bias, ScoreBreakdown, SignalOutcome, SignalStatus, TradePlan } from '../types';
+import type { AgentReport, Bias, DisplayStatus, ScoreBreakdown, SignalOutcome, SignalStatus, TradePlan } from '../types';
 import { num } from '../../lib/format';
 
 export function DecisionBadge({ decision, large }: { decision: 'BUY' | 'SELL' | 'WAIT'; large?: boolean }) {
@@ -12,10 +12,12 @@ export function DecisionBadge({ decision, large }: { decision: 'BUY' | 'SELL' | 
 const STATUS_STYLE: Record<string, string> = {
   CONFIRMED: 'bg-gold-500/15 text-gold-300', SETUP_FORMING: 'bg-[#2f9bff]/15 text-[#7cc0ff]', WATCHING: 'bg-white/[0.06] text-ink-300', WAIT: 'bg-white/[0.06] text-ink-300',
   INVALIDATED: 'bg-down/15 text-down', EXPIRED: 'bg-white/[0.06] text-ink-400',
-  OPEN: 'bg-[#2f9bff]/15 text-[#7cc0ff]', PENDING_ENTRY: 'bg-gold-500/10 text-gold-300', TP1_HIT: 'bg-up/15 text-up', TP2_HIT: 'bg-up/20 text-up', SL_HIT: 'bg-down/15 text-down', CANCELLED: 'bg-white/[0.06] text-ink-400', AMBIGUOUS: 'bg-[#c678dd]/15 text-[#d7a0e8]',
+  OPEN: 'bg-info/15 text-info', PENDING_ENTRY: 'bg-gold-500/10 text-gold-300', TP1_HIT: 'bg-up/15 text-up', TP2_HIT: 'bg-up/20 text-up', TP3_HIT: 'bg-up/25 text-up', SL_HIT: 'bg-down/15 text-down', CANCELLED: 'bg-white/[0.06] text-ink-400', AMBIGUOUS: 'bg-[#c678dd]/15 text-[#d7a0e8]',
+  // lifecycle display labels
+  WAITING: 'bg-white/[0.06] text-ink-300', ACTIVE: 'bg-info/15 text-info', 'TP1 HIT': 'bg-up/15 text-up', 'TP2 HIT': 'bg-up/20 text-up', 'TP3 HIT': 'bg-up/25 text-up', 'STOP LOSS HIT': 'bg-down/15 text-down',
 };
-export function StatusBadge({ status }: { status: SignalStatus | SignalOutcome }) {
-  return <span className={`inline-flex rounded-lg px-2 py-0.5 text-[11px] font-semibold tracking-wide ${STATUS_STYLE[status] ?? 'bg-white/5 text-ink-300'}`}>{status.replace('_', ' ')}</span>;
+export function StatusBadge({ status }: { status: SignalStatus | SignalOutcome | DisplayStatus }) {
+  return <span className={`inline-flex whitespace-nowrap rounded-lg px-2 py-0.5 text-[11px] font-semibold tracking-wide ${STATUS_STYLE[status] ?? 'bg-white/5 text-ink-300'}`}>{status.replace(/_/g, ' ')}</span>;
 }
 
 export function BiasPill({ tf, bias, label }: { tf: string; bias?: Bias; label?: string }) {
@@ -34,7 +36,7 @@ export function ScoreBars({ score, min }: { score: ScoreBreakdown; min?: number 
   return (
     <div>
       <div className="mb-2 flex items-baseline justify-between">
-        <span className="text-[11px] font-medium uppercase tracking-wider text-ink-400">Evidence score</span>
+        <span className="text-[11px] font-medium uppercase tracking-wider text-ink-400">Confidence score (rule-based)</span>
         <span className="text-lg font-bold tabular-nums text-gold-300">{score.total}<span className="text-xs font-medium text-ink-400">/100{min != null ? ` · min ${min}` : ''}</span></span>
       </div>
       <div className="space-y-1.5">
@@ -46,7 +48,7 @@ export function ScoreBars({ score, min }: { score: ScoreBreakdown; min?: number 
           </div>
         ))}
       </div>
-      <p className="mt-2 text-[10.5px] text-ink-500">A rule-based checklist — not a probability of success.</p>
+      <p className="mt-2 text-[10.5px] text-ink-500">Points from a deterministic evidence checklist. It is not a win probability and does not predict the outcome.</p>
     </div>
   );
 }
@@ -60,7 +62,8 @@ export function PlanCard({ plan, digits = 2 }: { plan: TradePlan; digits?: numbe
       {row('Stop loss', num(plan.sl, d), 'text-down')}
       {row('Take profit 1', num(plan.tp1, d), 'text-up')}
       {row('Take profit 2', num(plan.tp2, d), 'text-up')}
-      {row('Risk : reward', `1 : ${plan.rr1.toFixed(2)}  /  1 : ${plan.rr2.toFixed(2)}`)}
+      {plan.tp3 != null && row('Take profit 3', num(plan.tp3, d), 'text-up')}
+      {row('Risk : reward', `1 : ${plan.rr1.toFixed(2)}  /  1 : ${plan.rr2.toFixed(2)}${plan.rr3 != null ? `  /  1 : ${plan.rr3.toFixed(2)}` : ''}`)}
       {row('Entry type', plan.entryType)}
     </div>
   );

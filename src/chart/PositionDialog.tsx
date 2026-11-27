@@ -107,7 +107,7 @@ export function PositionDialog() {
       </>}>
       <div className="space-y-4">
         <div className="grid grid-cols-2 gap-2">
-          <button onClick={() => flip('long')} className={`flex h-11 items-center justify-center gap-2 rounded-xl text-sm font-semibold transition-all active:scale-[0.98] ${side === 'long' ? 'bg-up text-ink-950' : 'bg-ink-800 text-ink-300'}`}><ArrowUpRight size={17} /> Long / Buy</button>
+          <button onClick={() => flip('long')} className={`flex h-11 items-center justify-center gap-2 rounded-xl text-sm font-semibold transition-all active:scale-[0.98] ${side === 'long' ? 'bg-up text-obsidian' : 'bg-ink-800 text-ink-300'}`}><ArrowUpRight size={17} /> Long / Buy</button>
           <button onClick={() => flip('short')} className={`flex h-11 items-center justify-center gap-2 rounded-xl text-sm font-semibold transition-all active:scale-[0.98] ${side === 'short' ? 'bg-down text-white' : 'bg-ink-800 text-ink-300'}`}><ArrowDownRight size={17} /> Short / Sell</button>
         </div>
 

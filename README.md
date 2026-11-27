@@ -1,115 +1,131 @@
-# XAUUSD Trading Terminal
+# AUREX · AI Gold Analytics
 
-A personal XAUUSD (gold) trading platform: a live chart with professional drawing tools and indicators,
-your own scripted indicators and strategies, a candle-based strategy tester, and a trading journal with
-performance analytics, deposit/withdrawal tracking and a P&L calendar. Installable as a PWA on iPhone/Android.
+A personal, professional XAU/USD workspace: independent market data, a deterministic AI gold analyst with an AI
+assistant, a strategy library with an honest candle-based tester, and a private trading journal with P&L calendar,
+performance analytics and deposit/withdrawal tracking. Installable as a PWA on iPhone and Android.
 
-**Stack:** React 18 + TypeScript + Vite · Tailwind · TradingView Lightweight Charts v5 (Apache-2.0) · Recharts ·
-Zustand · Firebase (Auth, Firestore, Storage) · Vercel (static + serverless) · Python MT5 bridge (FastAPI).
+> **Analysis only.** AUREX has no broker connection and can never place, modify or close a trade. It produces
+> analysis and trade ideas; you decide and execute manually on your own trading platform.
+
+**Stack:** React 18 + TypeScript + Vite · Tailwind (CSS-variable design tokens, dark & light) · TradingView
+Lightweight Charts v5 · Recharts · Zustand · Firebase (Auth, Firestore, Storage) · Vercel (static + serverless).
 
 ## Market data — read this first
 
-| Source | What you get | Label in app |
-|---|---|---|
-| **Exness MT5 bridge** (`mt5-bridge/`) | Exact Exness prices from your own MT5 terminal: live bid/ask over WebSocket, all MT5 timeframes, tick volume, account history import | **LIVE · Exness MT5** |
-| **Twelve Data** (fallback, server-side key) | Spot XAU/USD, polled (default every 120 s), no bid/ask/volume. Close to, but **not**, Exness prices | **DELAYED · Twelve Data (not Exness)** |
-| none | Nothing is drawn. The app never simulates prices | **OFFLINE** |
+AUREX no longer uses Exness or MetaTrader 5. Prices come from independent spot XAU/USD providers through a
+server-side proxy (`api/market.ts`), so keys never reach the browser.
 
-Exness has no public market-data API; the official route is the MT5 terminal. See [docs/MT5-BRIDGE.md](docs/MT5-BRIDGE.md).
-In *Auto* mode the app uses the bridge when reachable, falls back to Twelve Data after 3 failed reconnects, and keeps
-probing the bridge every 30 s. Charts reload when the source changes, so prices from different sources are never mixed.
+| Provider | Access (verified Nov 2026) | What AUREX gets | Status label |
+|---|---|---|---|
+| **Pyth Network** (optional primary) | Every Hermes/Pyth Pro request needs a key since the Aug 2026 Pyth Core upgrade; ongoing use is a paid plan. Key: app.pyth.com | Streamed aggregate price (SSE relay `api/pyth-stream.ts`), OHLC history (H4 built from H1). No bid/ask, no volume | **LIVE** while a streamed price is ≤ 15 s old |
+| **Twelve Data** (default) | Free key, 8 requests/min and 800/day per key; WebSocket is trial-only on the free plan | XAU/USD candles M1…MN1, polled (default 60 s). No bid/ask, no volume | **DELAYED** (with age) |
+| **gold-api.com** (fallback) | Keyless | Latest spot quote only — **no candles** | **DELAYED** (quote only) |
 
-## AI Gold Analyst (new)
-
-An analysis-only AI analyst for XAUUSD — it never places, modifies or closes trades; you execute in Exness MT5 Mobile.
-
-* **Six agents** (market structure, technical indicators, Smart Money Concepts, multi-timeframe, risk, final
-  reviewer) running on deterministic calculations from closed candles — the LLM (optional) only explains them.
-* **Strategies:** EMA 12/26 + Stochastic 5,3,3 + CCI 14; Smart Money Concepts; H4/H1/M15/M5 trend; your own XTS scripts.
-* **Signals** with entry zone, structural/ATR stop, TP1/TP2, RR, 100-point evidence checklist, reasons for/against,
-  invalidation, statuses (WATCHING → SETUP FORMING → CONFIRMED / WAIT / INVALIDATED / EXPIRED) and duplicate prevention.
-* **Background scanner** (`scanner/`) next to MT5 + **Web Push** to iPhone/Android while the app is closed.
-* **Performance tracker** of AI signals on real subsequent candles (TP1/TP2/SL/AMBIGUOUS, MFE/MAE, R stats) — separate
-  from your journal P&L.
-* **Strategy Tester integration** with out-of-sample, walk-forward, Monte Carlo, look-ahead and overfitting checks.
-* Setup: [docs/AI-SCANNER.md](docs/AI-SCANNER.md) · design & audit: [docs/AI-UPGRADE-PLAN.md](docs/AI-UPGRADE-PLAN.md).
-
-The agent-committee structure, "LLM explains deterministic engine output" approach, number audit of AI text and the
-validation suite follow ideas from [HKUDS/Vibe-Trading](https://github.com/HKUDS/Vibe-Trading) (MIT License,
-© 2026 Vibe-Trading Contributors). No Vibe-Trading source code is included; the concepts were re-implemented in
-TypeScript for this single-symbol app.
+* **Auto mode:** Pyth (if `PYTH_API_KEY`) → Twelve Data (if `TWELVEDATA_API_KEY`) → gold-api.com quote → **OFFLINE**.
+  Failing providers are skipped after 3 consecutive errors and re-probed later; sources are never mixed (charts reload
+  when the source changes).
+* **Truthful status:** LIVE only for a streamed price ≤ 15 s old; DELAYED for polled data; **STALE** with the real age
+  when a price is older than expected; **MARKET CLOSED** from Pyth's published XAU/USD trading schedule (keyless
+  metadata); **OFFLINE** when nothing is reachable. Prices and candles are never simulated.
+* **Spot ≠ your broker:** independent XAU/USD spot can differ from a broker's XAUUSD CFD quote (spread, markup,
+  server clock). Spot feeds have no bid/ask, so the AI applies a configurable *assumed* broker spread (default $0.25)
+  and labels it.
+* Reliability: retry with exponential backoff, automatic reconnection, client-side request budget for the free
+  Twelve Data plan, IndexedDB candle cache (also used if a provider is briefly unreachable), provider health
+  (last success, latency, last error) in **Settings → Market data**, with a *Test* button per provider.
 
 ## Features
 
-* **Chart** — candles / Heikin Ashi / bars / line / area; M1 M2 M3 M5 M10 M15 M30 H1 H2 H4 H6 H8 H12 D1 W1 MN1 plus
-  custom minute timeframes (aggregated from real lower-TF candles); crosshair OHLC legend; current price + ask line;
-  zoom/scroll with lazy loading of older history; 1/2/4-chart layouts; saved layouts; full screen; PNG screenshot;
-  timezone selector (UTC, Cambodia, London, New York, Tokyo, …) affecting axis, sessions and journal days; bar replay.
-* **Drawing tools** — trend line, horizontal/vertical line, ray, extended line, parallel channel, regression trend,
-  Fib retracement / extension / channel / fan, rectangle, circle, triangle, brush, text, price range, date range,
-  long/short position (R:R, $ risk/reward by lot size), entry / stop loss / take profit lines, price-alert tool.
-  Colors, width, style, fill, lock, hide, clone, delete, undo/redo (Ctrl+Z / Ctrl+Y), magnet; auto-saved and shared
-  across timeframes.
-* **Indicators** — EMA, SMA, VWAP, Bollinger Bands, RSI, MACD, Stochastic, CCI, ATR, ADX/DMI, Volume, Ichimoku,
-  Supertrend, Heikin Ashi; parameters, colors, line width, multiple instances, templates.
-* **Custom scripts** — JavaScript with a Pine-inspired API (not Pine Script): inputs, plots, markers, buy/sell signals,
-  alerts, strategy entries with SL/TP; sandboxed worker; import/export. [docs/INDICATORS.md](docs/INDICATORS.md)
-* **Strategy tester** — real candles, next-bar-open fills, spread/slippage/commission, leverage & margin, fixed lots or
-  % risk, ATR/fixed/script SL & TP, up to 4 partial TPs, break-even, trailing, intrabar assumptions, full statistics,
-  equity/balance curves, monthly table, trade list → inspect on chart, save, compare, CSV. [docs/BACKTESTING.md](docs/BACKTESTING.md)
-* **My Trading Journey** — manual trades (all requested fields incl. screenshots & emotions), MT5 history sync, CSV
-  import/export, period filters (today … all time, custom), stats, daily/weekly/monthly charts, equity curve,
-  per-emotion and per-strategy breakdown.
-* **Deposits & withdrawals** — USD/KHR, method, reference, notes; kept separate from trading P&L:
-  `Net Trading P&L = Profits − Losses − Costs`, `Net Cash Contribution = Deposits − Withdrawals`,
-  `Estimated Equity = Contribution + Net Trading P&L`.
-* **Calendar** — daily P&L heat-map, trade counts, weekly totals, best/worst days, click-through to trades.
-* **Strategy library** — documentation, screenshots, linked backtests, live-vs-backtest comparison.
-* **Alerts** — price, indicator level, strategy/entry signal (closed candles only), SL/TP/entry drawing alerts,
-  browser notifications. Never executes trades.
-* **PWA** — installable, standalone, safe-area aware, bottom navigation on mobile, offline journal (Firestore cache)
-  and app shell; live chart shows OFFLINE when the device is offline.
+* **Dashboard** — gold price & daily change, market/feed status, today/month/total trading P&L, win rate, best
+  strategy, equity curve, monthly P&L, calendar preview, recent AI signals, market trend summary, alerts, recent trades.
+* **Chart** — Lightweight Charts with M1 M5 M15 M30 H1 H4 D1 (more in the overflow menu), crosshair OHLC legend,
+  live price line, zoom/scroll with lazy history, full screen, theme-aware colours, mobile toolbar with bottom sheets.
+  Drawing tools (horizontal line, trendline, rectangle, S/R zone, Fib retracement/extension, long/short R:R, text …)
+  saved per account. Toggleable AI overlays: entry, SL, TP1–TP3, S/R, supply/demand, liquidity, FVG, BOS, CHoCH.
+* **Indicators** — EMA, SMA, RSI, MACD, Bollinger Bands, Stochastic, CCI, ATR, ADX, Supertrend, VWAP (only with real
+  volume), Fibonacci levels, pivot points, Donchian, Heikin Ashi, Ichimoku; parameters, colours, width, overlay/pane,
+  presets — plus the JavaScript custom indicator/strategy editor ([docs/INDICATORS.md](docs/INDICATORS.md)).
+* **AI Gold Analyst** — deterministic, closed-candle multi-timeframe engine (D1 direction → H4 structure → H1 bias →
+  M15 setup → M5 entry, configurable): market structure (HH/HL/LH/LL, BOS, CHoCH, ranges), Smart Money Concepts
+  (sweeps, equal highs/lows, order blocks, FVGs, premium/discount, supply/demand, inducement, liquidity pools) and
+  indicators. BUY/SELL only when every mandatory rule is met on fresh data, otherwise **WAIT**. Entry, SL, TP1–TP3
+  are calculated from structure/ATR with every step shown; the score is a rule-based confidence checklist, **not** a
+  win probability. Signal lifecycle: WAITING → CONFIRMED → ACTIVE → TP1/TP2/TP3 HIT or STOP LOSS HIT, CANCELLED, EXPIRED.
+* **AUREX AI Assistant** — chat grounded on real app data (analysis report, price/freshness, signals, journal and
+  backtest summaries); conversation history, suggestions, markdown tables/code. Every price in an AI answer is
+  audited against the data it was given. Without `ANTHROPIC_API_KEY` it shows setup steps and still answers with
+  deterministic rule-based analysis.
+* **Strategy library & tester** — 12 ready strategies with one-click **Backtest**; spread/slippage/commission,
+  long/short/both, risk % or fixed lots, full statistics, equity/balance curves, monthly and long/short breakdowns,
+  trade list, CSV, saved runs, comparison, trade markers and replay, in-sample/out-of-sample split and robustness
+  view (the highest return is never automatically "best"). [docs/BACKTESTING.md](docs/BACKTESTING.md)
+* **My Trading Journey** — manual trade records with all fields (screenshots, emotions, mistakes, lessons),
+  automatic P&L from configurable contract size, manual P&L override, CSV import/export.
+* **P&L calendar** — profit/loss heat map, daily P&L and trade counts, monthly statistics, click a day for its trades.
+* **Performance analytics** — any period; P&L, win rate, profit factor, R:R, drawdown, best/worst strategy, weekday
+  and session, holding time, and charts.
+* **Deposits & withdrawals** — kept separate from trading P&L: `Net Trading P&L`, `Net Cash Contribution`,
+  manually maintained account balance.
+* **Notifications** — confirmed BUY/SELL, TP/SL hit, price alerts, analysis updates; each toggleable, de-duplicated,
+  suppressed on stale data. Optional always-on scanner for Web Push while the app is closed ([docs/SCANNER.md](docs/SCANNER.md)).
+* **Settings** — theme, timezone (default Asia/Phnom_Penh), currency, default timeframe/layout, contract size,
+  market-data provider, AI configuration, notifications, account, full JSON data export, privacy.
 
 ## Develop
 
 ```bash
 npm install
-npm run dev        # http://localhost:5173  (the /api proxy needs `vercel dev` or a deployment)
-npm test           # engine, indicators, aggregation, script runtime, journal maths
+npm run dev          # http://localhost:5173 — /api routes need `vercel dev` (or a deployment)
+npm test             # market data, indicators, AI engine & signals, backtester, journal maths
+npm run typecheck
 npm run build
 ```
 
-Environment variables: see [.env.example](.env.example) and [docs/FIREBASE.md](docs/FIREBASE.md).
-`TWELVEDATA_API_KEY` is server-only (Vercel function `api/history.ts`) and never shipped to the browser.
+Local UI without Firebase: `npm run dev -- --mode localtest` with a `.env.localtest` that blanks
+`VITE_FIREBASE_API_KEY` (local mode stores records in the browser only).
 
-## Install on iPhone
+## Deploy (Vercel)
 
-1. Open the Vercel URL in **Safari**.
-2. Share → **Add to Home Screen** → Add.
-3. Launch from the icon: full-screen, no browser bars, respects the Dynamic Island / notch.
-4. For alerts: iOS 16.4+, open the installed app → Alerts → *Enable notifications*.
-5. For live Exness prices on the phone, expose the bridge with Cloudflare Tunnel (docs/MT5-BRIDGE.md §3).
+The repository is deployed as-is (static Vite build + `api/` serverless functions). Set environment variables in
+Vercel → Project → Settings → Environment Variables (see [.env.example](.env.example) — names only):
+
+| Variable | Where | Required |
+|---|---|---|
+| `VITE_FIREBASE_*` | browser (public config) | yes, for sign-in & sync |
+| `TWELVEDATA_API_KEY` | server | yes (free) — candles, analysis, backtests |
+| `PYTH_API_KEY` | server | optional (paid) — streaming primary |
+| `ANTHROPIC_API_KEY`, `AI_MODEL` | server | optional — AI explanations & assistant |
+| `FIREBASE_PROJECT_ID` | server | recommended — verifies ID tokens on protected routes |
+| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`, `VITE_VAPID_PUBLIC_KEY` | server/browser | only for Web Push |
+
+Firestore/Storage rules: this project shares a Firebase project with another app — merge the `xau_users` blocks
+from `firestore.rules` / `storage.rules` instead of overwriting ([docs/FIREBASE.md](docs/FIREBASE.md)).
+
+## Install on iPhone / Android
+
+Open the site in Safari (iPhone) or Chrome (Android) → **Add to Home Screen**. AUREX runs full-screen with
+safe-area spacing for the Dynamic Island and home indicator. For push notifications on iPhone: iOS 16.4+, open the
+installed app → Notifications → *Enable*.
 
 ## Project layout
 
 ```
-api/                 Vercel functions (Twelve Data proxy, status)
-mt5-bridge/          Python read-only MT5 bridge (run on your Windows PC)
-src/market/          feed manager, providers, timeframes, aggregation
+api/                 Vercel functions: market-data proxy, Pyth stream relay, AI analyst & assistant, push test
+scanner/             optional always-on scanner (Twelve Data/Pyth → engine → Firestore → Web Push)
+src/market/          providers, feed manager, market hours, aggregation, freshness
 src/chart/           chart pane, drawing layer & tools, indicator dialogs
 src/indicators/      TA library, built-ins, script runtime + worker
-src/backtest/        engine (pure, tested), strategies, worker
-src/journal/         journal/cash-flow maths (tested), trade form, importers
-src/alerts/          alert engine + notifications
-src/lib/             Firebase, storage abstraction, time zones, formatting
+src/ai/              deterministic analysis engine, signals, assistant client
+src/backtest/        engine, strategy library, validation, worker
+src/journal/         journal / calendar / analytics / cashflow maths
+src/components/      brand, UI primitives, status
 firestore.rules, storage.rules, firestore.indexes.json
 ```
 
 ## Known limitations
 
-* Exact Exness prices require the MT5 bridge running on a PC with MT5 logged in (Exness offers no hosted API).
-* Twelve Data free plan: 800 requests/day, 8/min — the fallback is polled, not streamed, and labelled DELAYED.
-* Backtests are candle-based; no tick data, no variable spread, no swaps.
-* Price alerts (Alerts page) run while the app is open; AI signal notifications are delivered by the background scanner.
-* The scanner must run on the machine that runs MT5 (PC or Windows VPS) — Exness has no cloud market-data API.
-* Scripts are JavaScript with a Pine-like API; Pine Script source is not compatible.
+* Free Twelve Data data is polled (not streamed) and shared by everything using the key (8 req/min, 800/day).
+* Pyth streaming requires a paid Pyth API key.
+* No bid/ask or volume for spot XAU/USD from these providers: VWAP/volume tools stay empty rather than fake values.
+* Backtests are OHLC-candle based: no tick data, intrabar order unknown (resolved conservatively), constant spread, no swap.
+* Price alerts and in-app notifications run while the app is open; background push needs the optional scanner.

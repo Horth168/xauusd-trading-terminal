@@ -18,17 +18,17 @@ export function aiSignals(bars: Bar[], cfgIn: Partial<AiConfig>, only: string | 
   const cfg = only === 'all' ? base : mergeConfig({ ...base, strategies: Object.fromEntries(Object.keys(base.strategies).map((k) => [k, { enabled: k === only }])) });
   const tf = cfg.entryTf;
   const sec = TF_SECONDS[tf];
-  const set: CandleSet = { [tf]: bars, M15: tf === 'M15' ? bars : aggregate(bars, getTimeframe('M15')), H1: aggregate(bars, getTimeframe('H1')), H4: aggregate(bars, getTimeframe('H4')) };
+  const set: CandleSet = { [tf]: bars, M15: tf === 'M15' ? bars : aggregate(bars, getTimeframe('M15')), H1: aggregate(bars, getTimeframe('H1')), H4: aggregate(bars, getTimeframe('H4')), D1: aggregate(bars, getTimeframe('D1')) };
   const out = emptySignals(bars.length);
   for (let i = 120; i < bars.length; i++) {
     const asOf = bars[i].time + sec; // candle i has just closed
     const close = bars[i].close;
-    const report = analyze(set, { source: 'mt5', live: true, bid: close, ask: close + spread, spread, digits, updatedAt: asOf, symbol: 'XAUUSD' }, cfg, { asOf });
+    const report = analyze(set, { source: 'twelvedata', fresh: true, freshness: 'delayed', bid: close, ask: close + spread, spread, digits, updatedAt: asOf, symbol: 'XAUUSD' }, cfg, { asOf });
     if (report.status !== 'CONFIRMED' || !report.plan) continue;
     if (report.decision === 'BUY') out.long[i] = true;
     if (report.decision === 'SELL') out.short[i] = true;
     out.sl[i] = report.plan.sl;
-    out.tp[i] = report.plan.tp1;
+    out.tp[i] = report.plan.tp1; // TP2/TP3 are in report.plan; the engine's own TP ladder handles partials
   }
   return out;
 }
