@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
+import { dialog } from '../components/dialogs';
 import { BookOpen, Download, FilePlus2, Loader2, Play, Save, Trash2, Upload } from 'lucide-react';
-import { PageHeader, Field } from '../components/ui';
+import { Button, PageHeader, Select } from '../components/ui';
 import { removeDoc, saveDoc } from '../lib/db';
 import { useScripts, type CustomScript } from '../indicators/registry';
 import { runScriptAsync } from '../indicators/scriptClient';
@@ -21,6 +22,8 @@ export default function IndicatorsPage() {
   const [result, setResult] = useState<ScriptResult | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [saved, setSaved] = useState('');
   const [docs, setDocs] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -41,15 +44,18 @@ export default function IndicatorsPage() {
   };
 
   const save = async () => {
-    const r = await test();
-    if (!r) return;
-    const doc = await saveDoc<CustomScript>('indicators', {
-      ...current, code: current.code ?? '', name: r.meta.name, kind: r.meta.kind, overlay: r.meta.overlay, inputs: r.meta.inputs,
-      plots: r.output.plots.map((p) => ({ id: p.id, title: p.title, color: p.color })),
-    } as CustomScript);
-    setCurrent(doc);
-    setSaved(`Saved "${doc.name}"`);
-    setTimeout(() => setSaved(''), 2500);
+    setSaving(true);
+    try {
+      const r = await test();
+      if (!r) return;
+      const doc = await saveDoc<CustomScript>('indicators', {
+        ...current, code: current.code ?? '', name: r.meta.name, kind: r.meta.kind, overlay: r.meta.overlay, inputs: r.meta.inputs,
+        plots: r.output.plots.map((p) => ({ id: p.id, title: p.title, color: p.color })),
+      } as CustomScript);
+      setCurrent(doc);
+      setSaved(`Saved "${doc.name}"`);
+      setTimeout(() => setSaved(''), 2500);
+    } finally { setSaving(false); }
   };
 
   const addToChart = () => {
@@ -101,49 +107,49 @@ export default function IndicatorsPage() {
       <div className="grid gap-4 lg:grid-cols-[240px_1fr]">
         <div className="space-y-3">
           <div className="card p-2">
-            <div className="mb-1 flex items-center justify-between px-1"><h3 className="text-xs font-semibold text-ink-300">My scripts</h3><button className="btn-icon" title="New" onClick={() => setCurrent({ code: "indicator('My indicator', { overlay: true });\nconst len = input.int('Length', 20);\nplot(ta.sma(close, len), 'SMA');\n" })}><FilePlus2 size={14} /></button></div>
+            <div className="mb-1 flex items-center justify-between px-1"><h3 className="eyebrow">My scripts</h3><button className="btn-icon" title="New script" aria-label="New script" onClick={() => setCurrent({ code: "indicator('My indicator', { overlay: true });\nconst len = input.int('Length', 20);\nplot(ta.sma(close, len), 'SMA');\n" })}><FilePlus2 size={14} /></button></div>
             {scripts.map((s) => (
-              <button key={s.id} className={`flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-xs hover:bg-ink-800 ${current.id === s.id ? 'bg-ink-800 text-gold-300' : 'text-ink-200'}`} onClick={() => setCurrent(s)}>
-                <span className="truncate">{s.name}</span><span className="text-[10px] text-ink-400">{s.kind}</span>
+              <button key={s.id} title={s.name} className={`flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-sm transition-colors hover:bg-white/[0.05] active:bg-white/[0.08] md:min-h-[34px] md:text-xs ${current.id === s.id ? 'bg-gold-400/10 text-gold-300' : 'text-ink-200'}`} onClick={() => setCurrent(s)}>
+                <span className="min-w-0 truncate">{s.name}</span><span className="shrink-0 text-[11px] text-ink-400">{s.kind}</span>
               </button>
             ))}
-            {!scripts.length && <p className="px-2 py-1 text-[11px] text-ink-400">None yet — start from an example below and press Save.</p>}
+            {!scripts.length && <p className="px-2 py-1.5 text-xs leading-snug text-ink-400">None yet — start from an example below and press Save.</p>}
           </div>
           <div className="card p-2">
-            <h3 className="mb-1 px-1 text-xs font-semibold text-ink-300">Examples</h3>
-            {EXAMPLES.map((ex) => <button key={ex.name} className="w-full rounded-md px-2 py-1.5 text-left text-xs text-ink-200 hover:bg-ink-800" onClick={() => setCurrent({ code: ex.code })}>{ex.name}</button>)}
+            <h3 className="eyebrow mb-1 px-1 pt-1">Examples</h3>
+            {EXAMPLES.map((ex) => <button key={ex.name} className="min-h-[44px] w-full rounded-xl px-2.5 py-1.5 text-left text-sm leading-snug text-ink-200 transition-colors hover:bg-white/[0.05] active:bg-white/[0.08] md:min-h-[34px] md:text-xs" onClick={() => setCurrent({ code: ex.code })}>{ex.name}</button>)}
           </div>
         </div>
 
         <div className="min-w-0 space-y-3">
           <div className="card overflow-hidden">
-            <div className="flex flex-wrap items-center gap-2 border-b border-ink-700 px-3 py-2">
-              <span className="text-sm font-semibold text-ink-100">{current.id ? current.name : 'Unsaved script'}</span>
-              <div className="ml-auto flex items-center gap-2">
-                <Field label="" className="!mb-0"><select className="input py-1 text-xs" value={tf} onChange={(e) => setTf(e.target.value)}>{TIMEFRAMES.map((t) => <option key={t.id}>{t.id}</option>)}</select></Field>
-                <button className="btn" onClick={test} disabled={busy}>{busy ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />} Test (Ctrl+Enter)</button>
-                <button className="btn-gold" onClick={save} disabled={busy}><Save size={14} /> Save (Ctrl+S)</button>
+            <div className="flex flex-wrap items-center gap-2 border-b border-white/[0.06] px-3 py-2.5">
+              <span className="min-w-0 break-words text-sm font-semibold text-ink-100">{current.id ? current.name : 'Unsaved script'}</span>
+              <div className="ml-auto flex flex-wrap items-center gap-2">
+                <div className="w-[84px]"><Select size="sm" value={tf} onChange={setTf} options={TIMEFRAMES.map((t) => ({ value: t.id, label: t.id }))} label="Test timeframe" title="Test timeframe" /></div>
+                <Button onClick={test} loading={busy && !saving} disabled={busy}>{!(busy && !saving) && <Play size={14} />} Test<span className="hidden md:inline"> (Ctrl+Enter)</span></Button>
+                <Button variant="gold" onClick={save} loading={saving} disabled={busy}>{!saving && <Save size={14} />} Save<span className="hidden md:inline"> (Ctrl+S)</span></Button>
                 {current.id && <button className="btn" onClick={addToChart}>Add to chart</button>}
-                {current.id && <button className="btn-icon hover:text-down" title="Delete" onClick={async () => { if (confirm('Delete script? Charts using it will show "missing".')) { await removeDoc('indicators', current.id!); setCurrent({ code: '' }); } }}><Trash2 size={14} /></button>}
+                {current.id && <button className="btn-icon hover:text-down" title="Delete" aria-label="Delete script" disabled={deleting} onClick={async () => { if (await dialog.confirm({ title: 'Delete script?', message: 'Charts using it will show "missing".', danger: true })) { setDeleting(true); try { await removeDoc('indicators', current.id!); setCurrent({ code: '' }); } finally { setDeleting(false); } } }}>{deleting ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}</button>}
               </div>
             </div>
-            <div className="relative flex h-[460px] bg-ink-950 font-mono text-[12.5px] leading-5">
+            <div className="relative flex h-[56dvh] min-h-[320px] bg-ink-950 font-mono text-[12.5px] leading-5 md:h-[460px]">
               <div ref={gutterRef} className="select-none overflow-hidden border-r border-ink-800 px-2 py-2 text-right text-ink-500">
                 {Array.from({ length: lines }, (_, i) => <div key={i}>{i + 1}</div>)}
               </div>
-              <textarea ref={taRef} spellCheck={false} className="flex-1 resize-none bg-transparent p-2 text-ink-100 outline-none" value={current.code ?? ''} onKeyDown={onKeyDown}
+              <textarea ref={taRef} spellCheck={false} autoCapitalize="off" autoCorrect="off" className="min-w-0 flex-1 resize-none whitespace-pre bg-transparent p-2 text-ink-100 outline-none" value={current.code ?? ''} onKeyDown={onKeyDown}
                 onScroll={(e) => { if (gutterRef.current) gutterRef.current.scrollTop = e.currentTarget.scrollTop; }}
                 onChange={(e) => setCurrent((c) => ({ ...c, code: e.target.value }))} />
             </div>
           </div>
-          {saved && <p className="text-xs text-up">{saved}</p>}
+          {saved && <p className="page-in text-xs text-up">{saved}</p>}
           {err && <pre className="card overflow-x-auto whitespace-pre-wrap border-down/40 p-3 text-xs text-down">{err}</pre>}
           {result && (
-            <div className="card grid gap-3 p-3 text-xs md:grid-cols-3">
-              <div><div className="text-ink-400">Declared</div><div className="text-ink-100">{result.meta.kind}: {result.meta.name} ({result.meta.overlay ? 'overlay' : 'separate pane'})</div></div>
-              <div><div className="text-ink-400">Inputs</div><div className="text-ink-100">{result.meta.inputs.map((i) => `${i.label}=${i.default}`).join(', ') || '—'}</div></div>
-              <div><div className="text-ink-400">Output on {tf} test data</div><div className="text-ink-100">{result.output.plots.length} plots · {result.output.markers.length} markers · {nSignals} signals · {result.output.alerts.length} alerts</div></div>
-              {(result.output.notes?.length ?? 0) > 0 && <div className="text-ink-300 md:col-span-3">Notes: {result.output.notes!.join(' · ')}</div>}
+            <div className="card page-in grid gap-3 p-4 text-xs md:grid-cols-3">
+              <div className="min-w-0"><div className="text-ink-400">Declared</div><div className="break-words text-ink-100">{result.meta.kind}: {result.meta.name} ({result.meta.overlay ? 'overlay' : 'separate pane'})</div></div>
+              <div className="min-w-0"><div className="text-ink-400">Inputs</div><div className="break-words text-ink-100">{result.meta.inputs.map((i) => `${i.label}=${i.default}`).join(', ') || '—'}</div></div>
+              <div className="min-w-0"><div className="text-ink-400">Output on {tf} test data</div><div className="break-words text-ink-100">{result.output.plots.length} plots · {result.output.markers.length} markers · {nSignals} signals · {result.output.alerts.length} alerts</div></div>
+              {(result.output.notes?.length ?? 0) > 0 && <div className="break-words text-ink-300 md:col-span-3">Notes: {result.output.notes!.join(' · ')}</div>}
               {result.logs.length > 0 && <pre className="max-h-40 overflow-auto rounded bg-ink-900 p-2 text-ink-300 md:col-span-3">{result.logs.join('\n')}</pre>}
             </div>
           )}

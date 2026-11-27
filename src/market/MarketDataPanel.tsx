@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { AlertTriangle, CheckCircle2, CircleDashed, Loader2, PlugZap, RefreshCw, XCircle } from 'lucide-react';
-import { Field, Segmented } from '../components/ui';
+import { Button, Field, Segmented } from '../components/ui';
 import { FeedBadge } from '../components/FeedStatus';
 import { useSettings } from '../store/settings';
 import { feed, useFeed } from './feed';
@@ -73,17 +73,17 @@ export function MarketDataPanel() {
         <FeedBadge compact />
       </div>
 
-      <div className="grid gap-2 rounded-xl border border-white/5 bg-ink-900 p-3 text-xs sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 rounded-xl border border-white/5 bg-ink-900/70 p-3.5 text-xs sm:grid-cols-4">
         <div><div className="text-ink-400">Current source</div><div className="mt-0.5 font-medium text-ink-100">{source ? PROVIDERS[source].label : '—'}</div></div>
         <div><div className="text-ink-400">Last price</div><div className="mt-0.5 font-mono text-ink-100">{tick ? tick.bid.toFixed(2) : '—'}</div></div>
         <div><div className="text-ink-400">Price age</div><div className="mt-0.5 font-mono text-ink-100">{age != null ? fmtAge(age) : '—'}</div></div>
         <div><div className="text-ink-400">Market</div><div className="mt-0.5 text-ink-100">{hours ? (hours.open ? 'Open' : 'Closed') : '—'}<span className="text-ink-400"> · {hours?.source === 'pyth-schedule' ? 'Pyth schedule' : 'local schedule'}</span></div></div>
       </div>
 
-      <Field label="Provider">
+      <Field label="Provider" hint="Auto picks the best available: Pyth (streamed) → Twelve Data (polled) → gold-api.com (price only).">
         <Segmented<FeedMode> value={s.feedMode} onChange={(v) => s.set({ feedMode: v })} options={[
-          { value: 'auto', label: 'Auto (best available)' }, { value: 'pyth', label: 'Pyth' }, { value: 'twelvedata', label: 'Twelve Data' }, { value: 'goldapi', label: 'gold-api (quote)' },
-        ]} />
+          { value: 'auto', label: 'Auto' }, { value: 'pyth', label: 'Pyth' }, { value: 'twelvedata', label: 'Twelve Data' }, { value: 'goldapi', label: 'Quote only' },
+        ]} full />
       </Field>
 
       <div className="space-y-2">
@@ -92,17 +92,17 @@ export function MarketDataPanel() {
           const h = providers[k];
           const t = tests[k];
           return (
-            <div key={k} className={`rounded-xl border p-3 text-xs ${source === k ? 'border-gold-500/40 bg-gold-500/[0.04]' : 'border-white/5 bg-ink-900'}`}>
+            <div key={k} className={`rounded-2xl border p-3.5 text-xs transition-colors duration-300 ${source === k ? 'border-gold-400/35 bg-[linear-gradient(160deg,rgb(var(--gold-400)/0.10),rgb(var(--ink-900)/0.6))]' : 'border-white/[0.06] bg-ink-900/60'}`}>
               <div className="flex flex-wrap items-center gap-2">
                 <Dot ok={configured(k)} />
                 <span className="font-semibold text-ink-100">{p.label}</span>
                 <span className="text-ink-400">{p.description}</span>
                 {source === k && <span className="rounded-full bg-gold-500/15 px-2 py-0.5 text-[10px] font-semibold text-gold-300">ACTIVE</span>}
-                <button className="btn ml-auto h-8 px-2.5 text-xs" onClick={() => test(k)} disabled={testing === k || configured(k) === false}>
-                  {testing === k ? <Loader2 size={13} className="animate-spin" /> : <PlugZap size={13} />} Test
-                </button>
+                <Button className="ml-auto !h-9 px-3 text-xs" onClick={() => test(k)} loading={testing === k} disabled={configured(k) === false}>
+                  {testing !== k && <PlugZap size={13} />} Test
+                </Button>
               </div>
-              <div className="mt-2 grid gap-1 text-ink-400 sm:grid-cols-3">
+              <div className="mt-2 grid gap-1.5 text-ink-400 sm:grid-cols-3">
                 <span>Key: {SETUP[k].env ? (configured(k) == null ? 'checking…' : configured(k) ? <b className="text-up">configured on server</b> : <b className="text-down">{SETUP[k].env} not set</b>) : 'not required'}</span>
                 <span>Last success: {h.lastOk ? `${fmtAge((Date.now() - h.lastOk) / 1000)} ago` : 'never this session'}</span>
                 <span>Latency: {h.latencyMs != null ? `${h.latencyMs} ms` : '—'}{h.failures ? ` · ${h.failures} failures` : ''}</span>
@@ -125,7 +125,7 @@ export function MarketDataPanel() {
         These are independent spot XAU/USD prices, not your broker's quote. A broker's XAUUSD CFD can differ by its spread,
         markup and server clock — always check the price on your trading platform before acting. AUREX never places trades.
       </p>
-      <button className="btn" onClick={() => { serverStatus(true).then(setServer); feed.restart(); }}><RefreshCw size={14} /> Reconnect now</button>
+      <Button onClick={() => { serverStatus(true).then(setServer); feed.restart(); }}><RefreshCw size={14} /> Reconnect now</Button>
     </section>
   );
 }

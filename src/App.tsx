@@ -16,6 +16,8 @@ import { useThemeEffect } from './store/theme';
 import { FeedBadge } from './components/FeedStatus';
 import { AurexLogo, AurexMark, Splash } from './components/Brand';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { PageSkeleton } from './components/ui';
+import { DialogHost } from './components/dialogs';
 import { MarketPill } from './components/MarketPill';
 import LoginPage from './pages/LoginPage';
 
@@ -162,9 +164,9 @@ export default function App() {
   const moreActive = !MOBILE_TABS.some((t) => matches(loc.pathname, t));
 
   return (
-    <div className="flex h-full flex-col bg-ink-950">
+    <div className="flex h-full flex-col">
       {/* Mobile top app bar (hidden on the chart, which has its own toolbar) — sits under the status bar / Dynamic Island */}
-      <header className="shrink-0 border-b border-white/5 bg-ink-900/90 pt-safe backdrop-blur-xl md:hidden">
+      <header className="relative z-30 shrink-0 border-b border-white/[0.06] bg-[linear-gradient(180deg,rgb(var(--ink-900)/0.96),rgb(var(--ink-900)/0.82))] pt-safe backdrop-blur-xl md:hidden">
         {!isChart && (
           <div className="relative flex h-12 items-center justify-between gap-3 px-4">
             <div className="flex min-w-0 items-center gap-2.5">
@@ -188,7 +190,7 @@ export default function App() {
 
       <div className="flex min-h-0 flex-1">
         {/* Desktop sidebar */}
-        <nav className={`hidden shrink-0 flex-col border-r border-white/5 bg-ink-900 pl-safe pt-safe transition-[width] duration-300 ease-[cubic-bezier(.2,.8,.2,1)] md:flex ${collapsed ? 'w-[68px]' : 'w-60'}`} aria-label="Main">
+        <nav className={`hidden shrink-0 flex-col border-r border-white/[0.06] bg-[linear-gradient(180deg,rgb(var(--ink-900)/0.92),rgb(var(--ink-950)/0.92))] backdrop-blur-xl pl-safe pt-safe transition-[width] duration-300 ease-[cubic-bezier(.2,.8,.2,1)] md:flex ${collapsed ? 'w-[68px]' : 'w-60'}`} aria-label="Main">
           <div className={`flex h-16 items-center ${collapsed ? 'justify-center' : 'px-4'}`}>
             {collapsed ? <AurexMark size={28} /> : <AurexLogo size={28} />}
           </div>
@@ -199,7 +201,7 @@ export default function App() {
                 <div className="space-y-0.5">
                   {sec.items.map((n) => (
                     <NavLink key={n.to} to={n.to} end={n.to === '/'} title={collapsed ? n.label : undefined}
-                      className={({ isActive }) => `group relative flex h-9 items-center gap-3 rounded-xl text-[13.5px] transition-all duration-150 ${collapsed ? 'justify-center' : 'px-3'} ${isActive ? 'bg-gold-400/10 font-medium text-gold-300' : 'text-ink-300 hover:bg-white/[0.04] hover:text-ink-100'}`}>
+                      className={({ isActive }) => `group relative flex h-9 items-center gap-3 rounded-xl text-[13.5px] transition-all duration-200 active:scale-[0.98] ${collapsed ? 'justify-center' : 'px-3'} ${isActive ? 'bg-[linear-gradient(90deg,rgb(var(--gold-400)/0.16),rgb(var(--gold-400)/0.04))] font-medium text-gold-300' : 'text-ink-300 hover:translate-x-0.5 hover:bg-white/[0.04] hover:text-ink-100'}`}>
                       {({ isActive }) => (<>
                         {isActive && <span className="absolute left-0 top-1.5 h-6 w-[3px] rounded-r-full bg-gold-400" />}
                         <n.icon size={17} className="shrink-0" strokeWidth={isActive ? 2.1 : 1.8} />
@@ -228,8 +230,8 @@ export default function App() {
 
         <main className={`min-w-0 flex-1 ${fullBleed ? 'overflow-hidden' : 'overflow-y-auto overscroll-contain'} md:pt-safe`}>
           <ErrorBoundary key={loc.pathname}>
-            <Suspense fallback={<div className="flex h-full min-h-[50vh] items-center justify-center"><Splash label="LOADING" /></div>}>
-              <div key={loc.pathname} className={fullBleed ? 'h-full' : 'animate-in px-4 pb-8 pt-4 md:px-8 md:pb-12 md:pt-7'}>
+            <Suspense fallback={fullBleed ? <div className="flex h-full items-center justify-center"><Splash label="LOADING" /></div> : <div className="px-4 pt-4 md:px-8 md:pt-7"><PageSkeleton /></div>}>
+              <div key={loc.pathname} className={fullBleed ? 'page-in h-full' : 'page-in px-4 pb-10 pt-4 md:px-8 md:pb-12 md:pt-7'}>
                 <Routes>
                   <Route path="/" element={<DashboardPage />} />
                   <Route path="/chart" element={<ChartPage />} />
@@ -256,26 +258,27 @@ export default function App() {
       </div>
 
       {/* Mobile tab bar: Home | Chart | AI | Journal | More — docked to the bottom edge, clears the home indicator */}
-      <nav className="relative z-40 shrink-0 border-t border-white/[0.06] bg-ink-900/95 pb-safe backdrop-blur-xl md:hidden" aria-label="Tabs">
-        <div className="flex h-[58px] items-stretch">
+      <nav className="relative z-40 shrink-0 border-t border-white/[0.06] bg-[linear-gradient(180deg,rgb(var(--ink-900)/0.82),rgb(var(--ink-950)/0.96))] pb-safe backdrop-blur-xl md:hidden" aria-label="Tabs">
+        <div className="relative flex h-[60px] items-stretch">
+          <span aria-hidden className="pointer-events-none absolute top-0 h-[2px] rounded-full bg-[linear-gradient(90deg,transparent,#E8CF8F,transparent)] transition-all duration-500 ease-[cubic-bezier(.22,1,.36,1)]" style={{ width: '20%', left: `${(moreOpen || moreActive ? 4 : Math.max(0, MOBILE_TABS.findIndex((t) => matches(loc.pathname, t)))) * 20}%` }} />
           {MOBILE_TABS.map((n) => {
             const active = matches(loc.pathname, n);
             return (
               <NavLink key={n.to} to={n.to} end={n.to === '/'} className={`group flex flex-1 flex-col items-center justify-center gap-1 transition-colors ${active ? 'text-gold-300' : 'text-ink-400 active:text-ink-200'}`}>
-                <span className={`flex h-7 w-12 items-center justify-center rounded-full transition-all duration-300 ${active ? 'bg-gold-400/15' : 'group-active:scale-90'}`}><n.icon size={20} strokeWidth={active ? 2.2 : 1.8} /></span>
+                <span className={`flex h-8 w-14 items-center justify-center rounded-full transition-all duration-300 ease-[cubic-bezier(.34,1.4,.64,1)] group-active:scale-90 ${active ? 'scale-100 bg-gold-400/15' : 'scale-95'}`}><n.icon size={21} strokeWidth={active ? 2.2 : 1.8} /></span>
                 <span className="text-[10.5px] font-medium">{n.short ?? n.label}</span>
               </NavLink>
             );
           })}
           <button className={`group flex flex-1 flex-col items-center justify-center gap-1 transition-colors ${moreOpen || moreActive ? 'text-gold-300' : 'text-ink-400'}`} onClick={() => setMoreOpen(!moreOpen)} aria-expanded={moreOpen}>
-            <span className={`flex h-7 w-12 items-center justify-center rounded-full transition-all duration-300 ${moreOpen || moreActive ? 'bg-gold-400/15' : 'group-active:scale-90'}`}><Menu size={20} /></span>
+            <span className={`flex h-8 w-14 items-center justify-center rounded-full transition-all duration-300 ease-[cubic-bezier(.34,1.4,.64,1)] group-active:scale-90 ${moreOpen || moreActive ? 'scale-100 bg-gold-400/15' : 'scale-95'}`}><Menu size={21} /></span>
             <span className="text-[10.5px] font-medium">More</span>
           </button>
         </div>
       </nav>
 
       {moreOpen && (
-        <div className="animate-fade fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] md:hidden" onClick={() => setMoreOpen(false)}>
+        <div className="animate-fade fixed inset-0 z-50 bg-black/55 backdrop-blur-[3px] md:hidden" onClick={() => setMoreOpen(false)}>
           <div className="animate-sheet absolute inset-x-0 bottom-0 max-h-[85dvh] overflow-y-auto rounded-t-[28px] border-t border-white/10 bg-ink-850 px-4 pb-[calc(20px+var(--safe-bottom))] pt-3" onClick={(e) => e.stopPropagation()}>
             <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-ink-600" />
             {SECTIONS.map((sec) => {
@@ -286,7 +289,7 @@ export default function App() {
                   <div className="eyebrow mb-1.5 px-1">{sec.title}</div>
                   <div className="grid grid-cols-3 gap-2">
                     {items.map((n) => (
-                      <NavLink key={n.to} to={n.to} className={({ isActive }) => `flex min-h-[76px] flex-col items-center justify-center gap-2 rounded-2xl px-2 py-3 text-center text-xs font-medium transition-all active:scale-95 ${isActive ? 'bg-gold-400/10 text-gold-300' : 'bg-white/[0.03] text-ink-200'}`}>
+                      <NavLink key={n.to} to={n.to} className={({ isActive }) => `flex min-h-[78px] flex-col items-center justify-center gap-2 rounded-2xl border px-2 py-3 text-center text-xs font-medium leading-tight transition-all duration-200 active:scale-95 ${isActive ? 'border-gold-400/30 bg-[linear-gradient(160deg,rgb(var(--gold-400)/0.18),rgb(var(--gold-400)/0.04))] text-gold-300' : 'border-white/[0.05] bg-white/[0.03] text-ink-200'}`}>
                         <n.icon size={21} />{n.short ?? n.label}
                       </NavLink>
                     ))}
@@ -301,6 +304,7 @@ export default function App() {
         </div>
       )}
       <Toasts />
+      <DialogHost />
     </div>
   );
 }

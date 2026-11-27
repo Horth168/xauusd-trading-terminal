@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { BarChart3, ChevronLeft, ChevronRight, Plus, Trophy, TrendingDown } from 'lucide-react';
-import { Empty, Modal, PageHeader, Stat } from '../components/ui';
+import { Empty, Modal, PageHeader, Skeleton, Stat } from '../components/ui';
 import { useCollection } from '../lib/db';
 import { useSettings } from '../store/settings';
 import { useResolvedTheme, token } from '../store/theme';
@@ -43,13 +43,13 @@ export default function CalendarPage() {
     <div className="mx-auto max-w-6xl">
       <PageHeader title="P&L Calendar" subtitle={`Daily net P&L by close time · days in ${tz}`} actions={
         <div className="flex items-center gap-1">
-          <button className="btn-icon h-10 w-10" aria-label="Previous month" onClick={() => setYm(shiftMonth(ym, -1))}><ChevronLeft size={18} /></button>
-          <span className="w-36 text-center text-sm font-semibold text-ink-100">{monthLabel}</span>
-          <button className="btn-icon h-10 w-10" aria-label="Next month" onClick={() => setYm(shiftMonth(ym, 1))}><ChevronRight size={18} /></button>
-          <button className="btn ml-1 h-10 sm:h-9" disabled={ym === today.slice(0, 7)} onClick={() => setYm(today.slice(0, 7))}>Today</button>
+          <button className="btn-icon h-11 w-11 hover:bg-white/[0.06] active:scale-90 md:h-9 md:w-9" aria-label="Previous month" onClick={() => setYm(shiftMonth(ym, -1))}><ChevronLeft size={18} /></button>
+          <span className="min-w-[9.5rem] px-1 text-center text-sm font-semibold text-ink-100" aria-live="polite">{monthLabel}</span>
+          <button className="btn-icon h-11 w-11 hover:bg-white/[0.06] active:scale-90 md:h-9 md:w-9" aria-label="Next month" onClick={() => setYm(shiftMonth(ym, 1))}><ChevronRight size={18} /></button>
+          <button className="btn ml-1 h-11 md:h-9" disabled={ym === today.slice(0, 7)} onClick={() => setYm(today.slice(0, 7))}>Today</button>
         </div>} />
 
-      <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+      <div className="stagger mb-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-8">
         <Stat label="Total net P&L" value={signedUsd(ms.totalNet)} tone={ms.totalNet > 0 ? 'up' : ms.totalNet < 0 ? 'down' : null} sub={`${ms.tradingDays} trading day${ms.tradingDays === 1 ? '' : 's'}`} />
         <Stat label="Net profit" value={usd(ms.netProfit)} tone="up" sub="sum of winning days" />
         <Stat label="Net loss" value={usd(ms.netLoss)} tone="down" sub="sum of losing days" />
@@ -62,12 +62,13 @@ export default function CalendarPage() {
 
       <div className="grid gap-4 lg:grid-cols-[1fr_280px]">
         <div className="min-w-0">
-          <div className="card overflow-hidden p-1.5 sm:p-2">
+          <div className="card overflow-hidden p-1.5 sm:p-2.5">
+            {trades.loading && <div className="grid grid-cols-7 gap-1 p-0.5" aria-busy="true">{Array.from({ length: 35 }, (_, i) => <Skeleton key={i} className="h-[56px] sm:h-[84px]" />)}</div>}
             <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-medium uppercase tracking-wider text-ink-400 sm:grid-cols-[repeat(7,minmax(0,1fr))_80px] sm:text-[11px]">
               {WEEKDAYS.map((d) => <div key={d} className="py-1.5">{d}</div>)}<div className="hidden py-1.5 sm:block">Week</div>
             </div>
-            {weeks.map((w, wi) => (
-              <div key={wi} className="mt-1 grid grid-cols-7 gap-1 sm:grid-cols-[repeat(7,minmax(0,1fr))_80px]">
+            {!trades.loading && weeks.map((w, wi) => (
+              <div key={wi} className="mt-1 grid grid-cols-7 gap-1 p-0.5 sm:grid-cols-[repeat(7,minmax(0,1fr))_80px]">
                 {w.map((d, i) => {
                   if (!d) return <div key={i} />;
                   const v = ms.days.get(d);
@@ -75,9 +76,9 @@ export default function CalendarPage() {
                   const bg = v ? (v.pnl > 0 ? colors.up(a) : v.pnl < 0 ? colors.down(a) : undefined) : undefined;
                   return (
                     <button key={d} onClick={() => setSelected(d)} style={bg ? { background: bg } : undefined}
-                      aria-label={`${d}${v ? `: ${signedUsd(v.pnl)}, ${v.count} trades` : ': no trades'}`}
-                      className={`flex min-h-[56px] min-w-0 flex-col overflow-hidden rounded-lg border p-1 text-left transition-colors sm:min-h-[84px] sm:p-1.5 ${v ? (v.pnl === 0 ? 'bg-ink-700/60' : '') : 'bg-ink-900'} ${selected === d ? 'border-gold-500' : 'border-white/5 hover:border-white/20'} ${d === today ? 'ring-1 ring-gold-500/60' : ''}`}>
-                      <span className={`text-[10px] sm:text-[11px] ${d === today ? 'font-bold text-gold-300' : 'text-ink-300'}`}>{Number(d.slice(8))}</span>
+                      aria-label={`${d}${v ? `: ${signedUsd(v.pnl)}, ${v.count} trades` : ': no trades'}`} aria-current={d === today ? 'date' : undefined} aria-pressed={selected === d}
+                      className={`flex min-h-[56px] min-w-0 flex-col overflow-hidden rounded-lg border p-1 text-left outline-none transition-[transform,border-color,box-shadow,filter] duration-200 ease-out hover:brightness-125 focus-visible:ring-2 focus-visible:ring-gold-400/60 active:scale-[0.94] sm:min-h-[84px] sm:rounded-xl sm:p-1.5 ${v ? (v.pnl === 0 ? 'bg-ink-700/60' : '') : 'bg-ink-900 hover:bg-ink-800'} ${selected === d ? 'border-gold-400 shadow-[0_0_0_1px_rgb(var(--gold-400)/0.6),0_8px_20px_-10px_rgb(var(--gold-500)/0.6)]' : 'border-white/5 hover:border-white/20'} ${d === today && selected !== d ? 'ring-2 ring-gold-500/60 ring-offset-1 ring-offset-ink-850' : ''}`}>
+                      <span className={`text-[10px] sm:text-[11px] ${d === today ? 'inline-flex h-4 min-w-[16px] items-center justify-center self-start rounded-full bg-gold-500/90 px-1 font-bold text-obsidian sm:h-5 sm:min-w-[20px]' : 'text-ink-300'}`}>{Number(d.slice(8))}</span>
                       {v && <>
                         <span className={`num mt-auto truncate text-[10px] font-semibold sm:hidden ${pnlClass(v.pnl)}`}>{compactSigned(v.pnl)}</span>
                         <span className={`num mt-auto hidden truncate text-xs font-semibold sm:block ${pnlClass(v.pnl)}`}>{signedUsd(v.pnl)}</span>
@@ -104,16 +105,16 @@ export default function CalendarPage() {
           {/* Phone: weekly totals as a list (the week column is hidden below 640px) */}
           <div className="card mt-3 divide-y divide-white/5 sm:hidden">
             {weekTotals.map((w, i) => (
-              <div key={i} className="flex items-center justify-between px-3 py-2 text-xs">
-                <span className="text-ink-400">Week {i + 1} · {Number(w.from.slice(8))}–{Number(w.to.slice(8))}</span>
-                <span><span className="mr-2 text-ink-400">{w.count} trades</span><span className={`num font-semibold ${pnlClass(w.pnl)}`}>{w.count ? signedUsd(w.pnl) : '—'}</span></span>
+              <div key={i} className="flex min-h-[44px] items-center justify-between gap-3 px-4 py-2 text-xs">
+                <span className="min-w-0 text-ink-400">Week {i + 1} · {Number(w.from.slice(8))}–{Number(w.to.slice(8))}</span>
+                <span className="shrink-0"><span className="mr-2 text-ink-400">{w.count} trades</span><span className={`num font-semibold ${pnlClass(w.pnl)}`}>{w.count ? signedUsd(w.pnl) : '—'}</span></span>
               </div>
             ))}
           </div>
         </div>
 
         <div className="space-y-4">
-          <div className="card p-3 text-xs">
+          <div className="card p-4 text-xs md:p-5">
             <h3 className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-ink-100"><Trophy size={14} className="text-gold-400" /> Best days (all time)</h3>
             {!allBest.length && <p className="text-ink-400">No winning days recorded yet.</p>}
             {allBest.map((d) => <DayLink key={d.day} d={d} onClick={() => { setYm(d.day.slice(0, 7)); setSelected(d.day); }} />)}
@@ -121,7 +122,7 @@ export default function CalendarPage() {
             {!allWorst.length && <p className="text-ink-400">No losing days recorded yet.</p>}
             {allWorst.map((d) => <DayLink key={d.day} d={d} onClick={() => { setYm(d.day.slice(0, 7)); setSelected(d.day); }} />)}
           </div>
-          <Link to="/analytics" className="card flex min-h-[48px] items-center gap-2 p-3 text-sm text-ink-200 hover:border-gold-500/40"><BarChart3 size={16} className="text-gold-300" /> Full performance analytics <ChevronRight size={14} className="ml-auto" /></Link>
+          <Link to="/analytics" className="card card-link flex min-h-[52px] items-center gap-2 p-4 text-sm text-ink-200 hover:border-gold-500/40"><BarChart3 size={16} className="text-gold-300" /> Full performance analytics <ChevronRight size={14} className="ml-auto" /></Link>
         </div>
       </div>
 
@@ -129,20 +130,20 @@ export default function CalendarPage() {
         <Modal open onClose={() => setSelected(null)} title={fmtDay(selected)}
           footer={<button className="btn-gold" onClick={() => setEditing({ date: fromLocalInput(`${selected}T12:00`, tz) })}><Plus size={14} /> Record trade on this day</button>}>
           {dayStats && (
-            <div className="mb-3 grid grid-cols-3 gap-2 text-center">
+            <div className="stagger mb-3 grid grid-cols-3 gap-2 text-center">
               <div className="card-quiet p-2"><div className="eyebrow">Net</div><div className={`num text-sm font-semibold ${pnlClass(dayStats.pnl)}`}>{signedUsd(dayStats.pnl)}</div></div>
               <div className="card-quiet p-2"><div className="eyebrow">Trades</div><div className="num text-sm font-semibold text-ink-100">{dayStats.count}</div></div>
               <div className="card-quiet p-2"><div className="eyebrow">Win rate</div><div className="num text-sm font-semibold text-ink-100">{pct((dayStats.wins / dayStats.count) * 100, 0)}</div></div>
             </div>
           )}
-          {!dayTrades.length ? <Empty>No trades on this day.</Empty> : (
-            <div className="space-y-1.5">
+          {!dayTrades.length ? <Empty>No trades on this day yet.<span className="text-xs">Tap “Record trade on this day” to add one.</span></Empty> : (
+            <div className="stagger space-y-1.5">
               {dayTrades.map((t) => (
-                <button key={t.id} className="flex min-h-[48px] w-full items-center gap-2 rounded-xl bg-ink-800 px-3 py-2 text-left text-xs hover:bg-ink-700" onClick={() => setEditing(t)}>
+                <button key={t.id} className="flex min-h-[52px] w-full items-center gap-3 rounded-xl border border-white/[0.05] bg-ink-800 px-3 py-2.5 text-left text-xs transition-[background-color,transform] duration-150 hover:bg-ink-700 active:scale-[0.98]" onClick={() => setEditing(t)}>
                   <span className={`w-9 shrink-0 font-bold ${t.side === 'buy' ? 'text-up' : 'text-down'}`}>{t.side.toUpperCase()}</span>
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-ink-100">{t.lots} {t.instrument}{t.strategy ? ` · ${t.strategy}` : ''}</span>
-                    <span className="block truncate text-ink-400">{t.openTime ? `${fmtTime(t.openTime, tz)} → ` : ''}{fmtTime(t.date, tz)} · {num(t.entry)} → {num(t.exit)} · {resultOf(t)}</span>
+                    <span className="block break-words leading-snug text-ink-100">{t.lots} {t.instrument}{t.strategy ? ` · ${t.strategy}` : ''}</span>
+                    <span className="block break-words leading-snug text-ink-400">{t.openTime ? `${fmtTime(t.openTime, tz)} → ` : ''}{fmtTime(t.date, tz)} · {num(t.entry)} → {num(t.exit)} · {resultOf(t)}</span>
                   </span>
                   <span className={`num shrink-0 font-semibold ${pnlClass(netOf(t))}`}>{signedUsd(netOf(t))}</span>
                 </button>
@@ -159,8 +160,8 @@ export default function CalendarPage() {
 
 function DayLink({ d, onClick }: { d: { day: string; pnl: number; count: number }; onClick: () => void }) {
   return (
-    <button className="flex min-h-[36px] w-full items-center justify-between hover:text-gold-300" onClick={onClick}>
-      <span>{d.day} <span className="text-ink-400">· {d.count}t</span></span><span className={`num ${pnlClass(d.pnl)}`}>{signedUsd(d.pnl)}</span>
+    <button className="-mx-2 flex min-h-[44px] w-[calc(100%+1rem)] items-center justify-between gap-2 rounded-lg px-2 transition-[background-color,color,transform] duration-150 hover:bg-white/[0.04] hover:text-gold-300 active:scale-[0.98] md:min-h-[36px]" onClick={onClick}>
+      <span className="min-w-0">{d.day} <span className="text-ink-400">· {d.count}t</span></span><span className={`num ${pnlClass(d.pnl)}`}>{signedUsd(d.pnl)}</span>
     </button>
   );
 }

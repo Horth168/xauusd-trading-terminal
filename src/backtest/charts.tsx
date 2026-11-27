@@ -14,7 +14,11 @@ export function useChartTheme() {
 }
 
 const axisProps = (c: ReturnType<typeof useChartTheme>) => ({ stroke: c.axis, tick: { fill: c.tick, fontSize: 11 }, tickLine: false });
-const tooltipProps = (c: ReturnType<typeof useChartTheme>) => ({ contentStyle: { background: c.bg, border: `1px solid ${c.border}`, borderRadius: 8, fontSize: 12, color: c.text }, labelStyle: { color: c.text } });
+const tooltipProps = (c: ReturnType<typeof useChartTheme>) => ({
+  contentStyle: { background: c.bg, border: `1px solid ${c.border}`, borderRadius: 12, fontSize: 12, color: c.text, boxShadow: '0 12px 32px -12px rgb(0 0 0 / 0.5)', whiteSpace: 'normal' as const },
+  labelStyle: { color: c.text },
+  wrapperStyle: { maxWidth: 'calc(100vw - 48px)', zIndex: 10, outline: 'none' },
+});
 
 /** Single-series curve (equity OR balance) so each can be read on its own scale. */
 export function CurveChart({ data, kind, height = 220 }: { data: { label: string; value: number }[]; kind: 'equity' | 'balance'; height?: number }) {
@@ -70,7 +74,7 @@ export function MultiCurve({ data, series, height = 260, yFormat = (v: number) =
         <XAxis dataKey="label" {...axisProps(c)} minTickGap={40} />
         <YAxis {...axisProps(c)} width={56} tickFormatter={yFormat} />
         <Tooltip {...tooltipProps(c)} formatter={(v: number) => yFormat(v)} />
-        <Legend wrapperStyle={{ fontSize: 11, color: c.text }} />
+        <Legend wrapperStyle={{ fontSize: 11, color: c.text, lineHeight: '16px', paddingTop: 4 }} />
         <ReferenceLine y={0} stroke={c.axis} />
         {series.map((s, i) => <Line key={s.key} dataKey={s.key} name={s.name} stroke={c.palette[i % c.palette.length]} dot={false} strokeWidth={1.6} strokeDasharray={i >= c.palette.length ? '5 3' : undefined} isAnimationActive={false} connectNulls />)}
       </LineChart>

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { dialog } from '../components/dialogs';
 import {
   AlarmClock, ArrowDownRight, ArrowUpRight, Baseline, Brush, Circle, Copy, Eye, EyeOff, GitCommitHorizontal, Lock, LockOpen, Magnet,
   MousePointer2, MoveHorizontal, MoveVertical, PencilRuler, Redo2, Ruler, Square, Trash2, Triangle, Type, Undo2, TrendingUp, Spline,
@@ -6,6 +7,7 @@ import {
 } from 'lucide-react';
 import { TOOLS, useDrawings, type Drawing, type ToolId, type ToolSpec } from './drawings/model';
 import { useSettings } from '../store/settings';
+import { Select } from '../components/ui';
 
 export const ICONS: Record<ToolId, any> = {
   cursor: MousePointer2, trend: TrendingUp, hline: Minus, zone: RectangleHorizontal, vline: SeparatorVertical, ray: ChevronsRight, extended: MoveHorizontal,
@@ -48,13 +50,13 @@ export function DrawingToolbar({ vertical = true }: { vertical?: boolean }) {
               <button className="absolute -right-0.5 bottom-0 h-2.5 w-2.5 text-[8px] leading-none text-ink-400 hover:text-gold-300" onClick={() => setOpen(open === g ? null : g)} aria-label={`More ${g} tools`}>▸</button>
             )}
             {open === g && (
-              <div className={`animate-in absolute z-40 min-w-[200px] rounded-lg border border-ink-600 bg-ink-850 p-1 shadow-xl ${vertical ? 'left-10 top-0' : 'bottom-10 left-0'}`}>
-                <div className="px-2 py-1 text-[10px] uppercase tracking-wide text-ink-400">{g}</div>
+              <div className={`animate-in absolute z-40 max-h-[70vh] min-w-[220px] overflow-y-auto overscroll-contain rounded-xl border border-white/10 bg-ink-850/95 p-1.5 shadow-pop backdrop-blur-xl ${vertical ? 'left-10 top-0' : 'bottom-10 left-0'}`}>
+                <div className="eyebrow px-2 pb-1 pt-0.5">{g}</div>
                 {tools.map((t) => {
                   const I = ICONS[t.id];
                   return (
-                    <button key={t.id} className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-ink-700 ${tool === t.id ? 'text-gold-300' : 'text-ink-200'}`} onClick={() => pick(t)}>
-                      <I size={14} /> {t.label}
+                    <button key={t.id} className={`flex min-h-[34px] w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors hover:bg-white/[0.06] ${tool === t.id ? 'bg-gold-400/10 text-gold-300' : 'text-ink-200'}`} onClick={() => pick(t)}>
+                      <I size={14} className="shrink-0" /> <span className="min-w-0">{t.label}</span>
                     </button>
                   );
                 })}
@@ -62,8 +64,8 @@ export function DrawingToolbar({ vertical = true }: { vertical?: boolean }) {
                   <>
                     <div className="my-1 h-px bg-white/5" />
                     {(['long', 'short'] as const).map((side) => (
-                      <button key={side} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-ink-200 hover:bg-ink-700" onClick={() => { setOpen(null); useDrawings.setState({ positionDialog: { side } }); }}>
-                        <SlidersHorizontal size={14} /> {side === 'long' ? 'Long' : 'Short'} at exact prices…
+                      <button key={side} className="flex min-h-[34px] w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-ink-200 transition-colors hover:bg-white/[0.06]" onClick={() => { setOpen(null); useDrawings.setState({ positionDialog: { side } }); }}>
+                        <SlidersHorizontal size={14} className="shrink-0" /> {side === 'long' ? 'Long' : 'Short'} at exact prices…
                       </button>
                     ))}
                   </>
@@ -80,7 +82,7 @@ export function DrawingToolbar({ vertical = true }: { vertical?: boolean }) {
       <button className="btn-icon" title="Redo (Ctrl+Y)" disabled={!future.length} onClick={redo}><Redo2 size={16} className={future.length ? '' : 'opacity-30'} /></button>
       <button className={`btn-icon ${!drawingsVisible ? 'on' : ''}`} title={drawingsVisible ? 'Hide all drawings' : 'Show all drawings'} onClick={() => set({ drawingsVisible: !drawingsVisible })}>{drawingsVisible ? <Eye size={16} /> : <EyeOff size={16} />}</button>
       <button className={`btn-icon ${allLocked ? 'on' : ''}`} title={allLocked ? 'Unlock all drawings' : 'Lock all drawings'} onClick={() => commit(items.map((d) => ({ ...d, locked: !allLocked })))}>{allLocked ? <Lock size={16} /> : <LockOpen size={16} />}</button>
-      <button className="btn-icon hover:text-down" title="Delete all drawings" onClick={() => items.length && confirm(`Delete all ${items.length} drawings? You can undo this.`) && commit([])}><Trash2 size={16} /></button>
+      <button className="btn-icon hover:text-down" title="Delete all drawings" onClick={async () => { if (items.length && await dialog.confirm({ title: 'Delete all drawings?', message: `All ${items.length} drawings on this chart will be removed. You can undo this with Ctrl+Z.`, danger: true, confirmLabel: 'Delete all' })) commit([]); }}><Trash2 size={16} /></button>
     </div>
   );
 }
@@ -95,13 +97,11 @@ export function DrawingProps() {
   return (
     <div className="animate-in absolute inset-x-2 top-2 z-30 mx-auto flex w-fit max-w-[calc(100%-16px)] items-center gap-1.5 overflow-x-auto rounded-xl border border-white/10 bg-ink-850/95 px-2 py-1.5 shadow-2xl backdrop-blur-xl [scrollbar-width:none] md:top-9 [&>*]:shrink-0">
       {SWATCHES.map((c) => (
-        <button key={c} className={`h-4 w-4 rounded-full border ${d.color === c ? 'border-white' : 'border-transparent'}`} style={{ background: c }} onClick={() => p({ color: c })} aria-label={`Color ${c}`} />
+        <button key={c} className={`h-6 w-6 rounded-full border-2 transition-transform active:scale-90 md:h-5 md:w-5 ${d.color === c ? 'border-white' : 'border-transparent'}`} style={{ background: c }} onClick={() => p({ color: c })} aria-label={`Color ${c}`} />
       ))}
       <input type="color" className="h-5 w-6 bg-transparent" value={d.color} onChange={(e) => p({ color: e.target.value })} />
-      <select className="rounded bg-ink-800 px-1 text-xs" value={d.width} onChange={(e) => p({ width: Number(e.target.value) })} title="Line width">{[1, 2, 3, 4].map((w) => <option key={w} value={w}>{w}px</option>)}</select>
-      <select className="rounded bg-ink-800 px-1 text-xs" value={d.style} onChange={(e) => p({ style: e.target.value as Drawing['style'] })} title="Line style">
-        <option value="solid">Solid</option><option value="dashed">Dashed</option><option value="dotted">Dotted</option>
-      </select>
+      <div className="w-[68px]"><Select<number> size="sm" value={d.width} onChange={(v) => p({ width: v })} label="Line width" title="Line width" options={[1, 2, 3, 4].map((w) => ({ value: w, label: `${w}px` }))} /></div>
+      <div className="w-[92px]"><Select<Drawing['style']> size="sm" value={d.style} onChange={(v) => p({ style: v })} label="Line style" title="Line style" options={[{ value: 'solid', label: 'Solid' }, { value: 'dashed', label: 'Dashed' }, { value: 'dotted', label: 'Dotted' }]} /></div>
       {['rect', 'zone', 'circle', 'triangle', 'channel', 'pricerange', 'daterange', 'regression'].includes(d.type) && (
         <input type="range" min={0} max={0.6} step={0.02} value={d.fill} onChange={(e) => p({ fill: Number(e.target.value) })} title="Fill opacity" className="w-16 accent-gold-500" />
       )}
@@ -132,7 +132,7 @@ export function HiddenDrawingsNotice() {
   const hidden = items.filter((d) => d.hidden).length;
   if (!hidden) return null;
   return (
-    <button className="absolute bottom-2 left-2 z-20 flex items-center gap-1 rounded bg-ink-800/90 px-2 py-0.5 text-[11px] text-ink-300 hover:text-gold-300" onClick={() => commit(items.map((d) => ({ ...d, hidden: false })))}>
+    <button className="absolute bottom-2 left-2 z-20 flex min-h-[32px] items-center gap-1 rounded-lg border border-white/[0.06] bg-ink-800/90 px-2.5 py-1 text-[11px] text-ink-300 backdrop-blur transition-colors hover:text-gold-300 active:scale-95" onClick={() => commit(items.map((d) => ({ ...d, hidden: false })))}>
       <PencilRuler size={12} /> {hidden} hidden drawing{hidden > 1 ? 's' : ''} · show <Ruler size={12} className="hidden" />
     </button>
   );

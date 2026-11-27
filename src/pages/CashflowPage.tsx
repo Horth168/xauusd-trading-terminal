@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowDownCircle, ArrowUpCircle, Pencil, Plus, Trash2, Wallet } from 'lucide-react';
-import { Empty, Field, Modal, PageHeader, Segmented, Stat } from '../components/ui';
+import { Button, Empty, Field, Modal, PageHeader, Segmented, Select, Skeleton, Stat } from '../components/ui';
 import { removeDoc, saveDoc, useCollection } from '../lib/db';
 import { useSettings } from '../store/settings';
 import { accountOverview, BALANCE_ID, cashSummary, monthlyCashflows, splitCashflows, toUsd, type AccountBalance, type CashFlow, type JournalTrade } from '../journal/stats';
@@ -35,22 +35,22 @@ export default function CashflowPage() {
       <PageHeader title="Deposits & Withdrawals" subtitle="Money moving in and out of your account — never counted as trading profit or loss"
         actions={<>
           <Segmented value={showKhr ? 'KHR' : 'USD'} onChange={(v) => setShowKhr(v === 'KHR')} options={[{ value: 'USD', label: 'USD' }, { value: 'KHR', label: 'KHR' }]} />
-          <button className="btn h-10 sm:h-9" onClick={() => setEditing({ type: 'withdrawal' })}><ArrowUpCircle size={14} /> Withdrawal</button>
-          <button className="btn-gold h-10 sm:h-9" onClick={() => setEditing({ type: 'deposit' })}><ArrowDownCircle size={14} /> Deposit</button>
+          <button className="btn h-11 md:h-9" onClick={() => setEditing({ type: 'withdrawal' })}><ArrowUpCircle size={14} /> Withdrawal</button>
+          <button className="btn-gold h-11 md:h-9" onClick={() => setEditing({ type: 'deposit' })}><ArrowDownCircle size={14} /> Deposit</button>
         </>} />
 
       <h2 className="eyebrow mb-2">Cash movements</h2>
-      <div className="grid grid-cols-2 gap-2 md:grid-cols-3">
+      <div className="stagger grid grid-cols-2 gap-3 md:grid-cols-3">
         <Stat label="Total deposits" value={fx(cash.totalDeposited)} tone="up" sub={`${flows.filter((f) => f.type === 'deposit').length} transactions`} />
         <Stat label="Total withdrawals" value={fx(cash.totalWithdrawn)} tone="down" sub={`${flows.filter((f) => f.type === 'withdrawal').length} transactions`} />
         <Stat label="Net cashflow" value={fxSigned(cash.netContribution)} sub="deposits − withdrawals" />
       </div>
 
       <h2 className="eyebrow mb-2 mt-5">Account</h2>
-      <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+      <div className="stagger grid grid-cols-2 gap-3 md:grid-cols-4">
         <Stat label="Realized trading P&L" value={fxSigned(overview.netTradingPnl)} tone={overview.netTradingPnl > 0 ? 'up' : overview.netTradingPnl < 0 ? 'down' : null} sub={<Link to="/journey" className="text-gold-300">from your journal</Link>} />
         <Stat label="Estimated equity" value={fx(overview.estimatedEquity)} tone="gold" sub="net cashflow + trading P&L" />
-        <button className="text-left" onClick={() => setEditingBalance(true)} aria-label="Edit current account balance">
+        <button className="card-link min-w-0 rounded-2xl text-left hover:-translate-y-0.5 active:scale-[0.98] [&>.card]:h-full [&>.card]:transition-colors [&:hover>.card]:border-gold-500/40" onClick={() => setEditingBalance(true)} aria-label="Edit current account balance">
           <Stat label="Current balance" value={overview.reportedBalance == null ? 'Set balance' : fx(overview.reportedBalance)}
             sub={balance ? <span className="inline-flex items-center gap-1">as of {fmtDate(balance.asOf, tz)} <Pencil size={10} /></span> : 'entered by you from your broker'} />
         </button>
@@ -65,21 +65,21 @@ export default function CashflowPage() {
 
       <div className="mt-4 grid gap-4 lg:grid-cols-[1fr_320px]">
         <div className="card min-w-0 overflow-hidden">
-          <div className="flex flex-wrap items-center justify-between gap-2 p-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 p-4">
             <h3 className="text-sm font-semibold text-ink-100">History</h3>
             <Segmented value={filter} onChange={setFilter} options={[{ value: 'all', label: 'All' }, { value: 'deposit', label: 'Deposits' }, { value: 'withdrawal', label: 'Withdrawals' }]} />
           </div>
-          {items.loading ? <p className="p-6 text-center text-sm text-ink-400">Loading…</p> : items.error ? <p className="p-6 text-center text-sm text-down">{items.error}</p> : !list.length ? (
-            <div className="p-4"><Empty>No {filter === 'all' ? 'transactions' : `${filter}s`} yet.</Empty></div>
+          {items.loading ? <div className="space-y-2 p-4" aria-busy="true">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-14 rounded-xl" />)}</div> : items.error ? <p className="p-6 text-center text-sm text-down">{items.error}</p> : !list.length ? (
+            <div className="p-4"><Empty>No {filter === 'all' ? 'transactions' : `${filter}s`} yet.<button className="btn-gold mt-1 h-11 md:h-9" onClick={() => setEditing({ type: filter === 'withdrawal' ? 'withdrawal' : 'deposit' })}><Plus size={14} /> Add {filter === 'withdrawal' ? 'withdrawal' : 'deposit'}</button></Empty></div>
           ) : (
             <>
               <div className="divide-y divide-white/5 md:hidden">
                 {list.map((f) => (
-                  <button key={f.id} className="flex w-full items-center gap-3 px-4 py-3 text-left active:bg-white/[0.03]" onClick={() => setEditing(f)}>
+                  <button key={f.id} className="flex w-full items-center gap-3 px-4 py-3 text-left transition-[background-color,transform] duration-150 hover:bg-white/[0.04] active:scale-[0.99] active:bg-white/[0.06]" onClick={() => setEditing(f)}>
                     <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${f.type === 'deposit' ? 'bg-up/15 text-up' : 'bg-down/15 text-down'}`}>{f.type === 'deposit' ? <ArrowDownCircle size={16} /> : <ArrowUpCircle size={16} />}</span>
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-medium text-ink-100">{f.type === 'deposit' ? 'Deposit' : 'Withdrawal'}{f.method ? ` · ${f.method}` : ''}{f.source === 'mt5' ? ' · MT5' : ''}</span>
-                      <span className="block truncate text-xs text-ink-400">{fmtDate(f.date, tz)}{f.reference ? ` · ${f.reference}` : ''}{f.notes ? ` · ${f.notes}` : ''}</span>
+                      <span className="block break-words text-sm font-medium leading-snug text-ink-100">{f.type === 'deposit' ? 'Deposit' : 'Withdrawal'}{f.method ? ` · ${f.method}` : ''}{f.source === 'mt5' ? ' · MT5' : ''}</span>
+                      <span className="block break-words text-xs leading-snug text-ink-400">{fmtDate(f.date, tz)}{f.reference ? ` · ${f.reference}` : ''}{f.notes ? ` · ${f.notes}` : ''}</span>
                     </span>
                     <span className="shrink-0 text-right">
                       <span className={`num block text-sm font-semibold ${pnlClass(f.type === 'deposit' ? 1 : -1)}`}>{f.type === 'deposit' ? '+' : '−'}{usd(f.amountUsd)}</span>
@@ -97,7 +97,7 @@ export default function CashflowPage() {
                       <td className={f.type === 'deposit' ? 'text-up' : 'text-down'}>{f.type === 'deposit' ? 'Deposit' : 'Withdrawal'}</td>
                       <td className="num">{f.currency === 'KHR' ? khr(f.amount) : usd(f.amount)}</td>
                       <td className={`num ${pnlClass(f.type === 'deposit' ? 1 : -1)}`}>{f.type === 'deposit' ? '+' : '−'}{usd(f.amountUsd)}</td>
-                      <td>{f.method}</td><td className="num text-ink-400">{f.reference}</td><td className="max-w-[220px] truncate text-ink-400">{f.notes}</td>
+                      <td>{f.method}</td><td className="num text-ink-400">{f.reference}</td><td className="max-w-[220px] truncate text-ink-400" title={f.notes}>{f.notes}</td>
                       <td>{f.source === 'mt5' && <span className="rounded bg-ink-700 px-1 text-[9px]">MT5</span>}</td>
                     </tr>
                   ))}</tbody>
@@ -107,7 +107,7 @@ export default function CashflowPage() {
           )}
         </div>
 
-        <div className="card min-w-0 p-3">
+        <div className="card min-w-0 p-4 md:p-5">
           <h3 className="mb-2 text-sm font-semibold text-ink-100">Monthly summary</h3>
           {!monthly.length ? <p className="text-xs text-ink-400">No deposits or withdrawals recorded.</p> : (
             <div className="max-h-[520px] overflow-auto">
@@ -139,7 +139,12 @@ function CashForm({ flow, onClose }: { flow: Partial<CashFlow>; onClose: () => v
   const [err, setErr] = useState('');
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const p = (x: Partial<CashFlow>) => setF((o) => ({ ...o, ...x }));
+  const remove = async () => {
+    setDeleting(true);
+    try { await removeDoc('cashflows', f.id!); onClose(); } catch (e: any) { setErr(e?.message ?? String(e)); setDeleting(false); }
+  };
   const usdValue = f.amount ? toUsd(f.amount, f.currency === 'KHR' ? 'KHR' : 'USD', f.khrPerUsd ?? khrPerUsd) : 0;
   const save = async () => {
     if (!f.amount || !(f.amount > 0)) { setErr('Enter a positive amount.'); return; }
@@ -154,14 +159,14 @@ function CashForm({ flow, onClose }: { flow: Partial<CashFlow>; onClose: () => v
     <Modal open onClose={onClose} title={`${f.id ? 'Edit' : 'Add'} ${f.type === 'deposit' ? 'deposit' : 'withdrawal'}`}
       footer={<>
         {f.id && (confirmDelete
-          ? <button className="btn-danger mr-auto" onClick={async () => { await removeDoc('cashflows', f.id!); onClose(); }}><Trash2 size={14} /> Confirm delete</button>
-          : <button className="btn-danger mr-auto" onClick={() => setConfirmDelete(true)}><Trash2 size={14} /> Delete</button>)}
-        <button className="btn" onClick={onClose}>Cancel</button><button className="btn-gold" disabled={saving} onClick={save}><Plus size={14} /> Save</button>
+          ? <Button variant="danger" className="mr-auto" loading={deleting} disabled={saving} onClick={remove}>{!deleting && <Trash2 size={14} />} Confirm delete</Button>
+          : <button className="btn-danger mr-auto" disabled={saving} onClick={() => setConfirmDelete(true)}><Trash2 size={14} /> Delete</button>)}
+        <button className="btn" onClick={onClose}>Cancel</button><Button variant="gold" loading={saving} disabled={deleting} onClick={save}>{!saving && <Plus size={14} />} {saving ? 'Saving…' : 'Save'}</Button>
       </>}>
       <div className="grid grid-cols-2 gap-3">
         <Field label="Type" className="col-span-2"><Segmented value={f.type === 'withdrawal' ? 'withdrawal' : 'deposit'} onChange={(v) => p({ type: v })} options={[{ value: 'deposit', label: 'Deposit' }, { value: 'withdrawal', label: 'Withdrawal' }]} /></Field>
         <Field label={`Date (${tz})`}><input type="date" className="input h-10" value={toLocalInput(f.date!, tz).slice(0, 10)} onChange={(e) => e.target.value && p({ date: fromLocalInput(e.target.value + 'T12:00', tz) })} /></Field>
-        <Field label="Currency"><select className="input h-10" value={f.currency} onChange={(e) => p({ currency: e.target.value as CashFlow['currency'] })}><option>USD</option><option>KHR</option></select></Field>
+        <Field label="Currency"><Select<CashFlow['currency']> label="Currency" value={f.currency} onChange={(v) => p({ currency: v })} options={[{ value: 'USD', label: 'USD', hint: 'US dollar' }, { value: 'KHR', label: 'KHR', hint: 'Cambodian riel' }]} /></Field>
         <Field label={`Amount (${f.currency})`}><input type="number" inputMode="decimal" step="any" className="input h-10 font-mono" value={f.amount ?? ''} onChange={(e) => p({ amount: e.target.value === '' ? undefined : Number(e.target.value) })} /></Field>
         {f.currency === 'KHR'
           ? <Field label="Rate (៛ per $1)" hint={`= ${usd(usdValue)}`}><input type="number" inputMode="decimal" className="input h-10 font-mono" value={f.khrPerUsd ?? khrPerUsd} onChange={(e) => p({ khrPerUsd: Number(e.target.value) })} /></Field>
@@ -181,19 +186,28 @@ function BalanceForm({ balance, onClose }: { balance: AccountBalance | null; onC
   const [asOf, setAsOf] = useState(() => toLocalInput(balance?.asOf ?? Date.now() / 1000, tz));
   const [notes, setNotes] = useState(balance?.notes ?? '');
   const [err, setErr] = useState('');
+  const [busy, setBusy] = useState<'' | 'save' | 'clear'>('');
   const save = async () => {
     const v = Number(amount);
     if (amount.trim() === '' || !Number.isFinite(v)) { setErr('Enter your current account balance in USD.'); return; }
+    setBusy('save');
     try {
       await saveDoc<AccountBalance>('cashflows', { ...(balance ?? {}), id: BALANCE_ID, type: 'balance', amount: Math.round(v * 100) / 100, asOf: fromLocalInput(asOf, tz), notes: notes || undefined });
       onClose();
-    } catch (e: any) { setErr(e?.message ?? String(e)); }
+    } catch (e: any) { setErr(e?.message ?? String(e)); setBusy(''); }
+  };
+  const [confirmClear, setConfirmClear] = useState(false);
+  const clear = async () => {
+    setBusy('clear');
+    try { await removeDoc('cashflows', BALANCE_ID); onClose(); } catch (e: any) { setErr(e?.message ?? String(e)); setBusy(''); }
   };
   return (
     <Modal open onClose={onClose} title="Current account balance"
       footer={<>
-        {balance && <button className="btn-danger mr-auto" onClick={async () => { await removeDoc('cashflows', BALANCE_ID); onClose(); }}><Trash2 size={14} /> Clear</button>}
-        <button className="btn" onClick={onClose}>Cancel</button><button className="btn-gold" onClick={save}><Wallet size={14} /> Save balance</button>
+        {balance && (confirmClear
+          ? <Button variant="danger" className="mr-auto" loading={busy === 'clear'} disabled={busy === 'save'} onClick={clear}>{busy !== 'clear' && <Trash2 size={14} />} Confirm clear</Button>
+          : <button className="btn-danger mr-auto" disabled={!!busy} onClick={() => setConfirmClear(true)}><Trash2 size={14} /> Clear</button>)}
+        <button className="btn" onClick={onClose}>Cancel</button><Button variant="gold" loading={busy === 'save'} disabled={busy === 'clear'} onClick={save}>{busy !== 'save' && <Wallet size={14} />} {busy === 'save' ? 'Saving…' : 'Save balance'}</Button>
       </>}>
       <p className="mb-3 text-xs text-ink-400">Copy the balance shown by your broker. It is stored for reference only — it is not a deposit and does not change your trading P&L.</p>
       <div className="grid grid-cols-2 gap-3">

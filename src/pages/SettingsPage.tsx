@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { signOut } from 'firebase/auth';
 import { Bell, Bot, CandlestickChart, CloudUpload, Database, Download, Globe2, LogOut, Moon, Palette, ShieldCheck, Sun, SunMoon, User, Wifi } from 'lucide-react';
-import { Field, PageHeader, Segmented } from '../components/ui';
+import { Button, Field, PageHeader, Segmented, Select, SwitchRow } from '../components/ui';
 import { useSettings, type NotificationPrefs } from '../store/settings';
 import { TIMEZONES } from '../lib/time';
 import { TIMEFRAMES } from '../market/timeframes';
@@ -30,18 +30,6 @@ function Section({ id, title, desc, children }: { id: string; title: string; des
       {desc && <p className="mt-0.5 text-xs text-ink-400">{desc}</p>}
       <div className="mt-4">{children}</div>
     </section>
-  );
-}
-
-function Toggle({ checked, onChange, label, hint }: { checked: boolean; onChange: (v: boolean) => void; label: string; hint?: string }) {
-  return (
-    <label className="flex min-h-[44px] cursor-pointer items-center justify-between gap-4 py-1.5">
-      <span><span className="block text-sm text-ink-100">{label}</span>{hint && <span className="block text-xs text-ink-400">{hint}</span>}</span>
-      <button type="button" role="switch" aria-checked={checked} onClick={() => onChange(!checked)}
-        className={`relative h-6 w-11 shrink-0 rounded-full transition-colors duration-200 ${checked ? 'bg-gold-400' : 'bg-ink-600'}`}>
-        <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-[#fff] shadow transition-transform duration-200 ${checked ? 'translate-x-[22px]' : 'translate-x-0.5'}`} />
-      </button>
-    </label>
   );
 }
 
@@ -86,11 +74,11 @@ export default function SettingsPage() {
       <div className="grid gap-6 lg:grid-cols-[200px_1fr]">
         <nav className="sticky top-4 hidden self-start lg:block" aria-label="Settings sections">
           {SECTIONS.map((x) => (
-            <a key={x.id} href={`#${x.id}`} className="flex h-9 items-center gap-2.5 rounded-lg px-3 text-sm text-ink-300 transition-colors hover:bg-white/[0.04] hover:text-ink-100"><x.icon size={15} /> {x.label}</a>
+            <a key={x.id} href={`#${x.id}`} className="flex h-9 items-center gap-2.5 rounded-lg px-3 text-sm text-ink-300 transition-all duration-200 hover:translate-x-0.5 hover:bg-white/[0.04] hover:text-ink-100"><x.icon size={15} /> {x.label}</a>
           ))}
         </nav>
 
-        <div className="min-w-0 space-y-4">
+        <div className="stagger min-w-0 space-y-4">
           <Section id="appearance" title="Appearance">
             <Field label="Theme">
               <Segmented value={s.theme ?? 'dark'} onChange={(v) => s.set({ theme: v })} options={[{ value: 'dark', label: 'Dark' }, { value: 'light', label: 'Light' }, { value: 'system', label: 'System' }]} />
@@ -100,11 +88,9 @@ export default function SettingsPage() {
 
           <Section id="regional" title="Region & currency" desc="Timezone drives chart labels, sessions, journal days and the P&L calendar.">
             <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="Timezone"><select className="input" value={s.timezone} onChange={(e) => s.set({ timezone: e.target.value })}>{TIMEZONES.map((z) => <option key={z.id} value={z.id}>{z.label} ({z.id})</option>)}</select></Field>
+              <Field label="Timezone"><Select title="Timezone" value={s.timezone} onChange={(v) => s.set({ timezone: v })} options={TIMEZONES.map((z) => ({ value: z.id, label: z.label, hint: z.id }))} /></Field>
               <Field label="Display currency" hint="Trades are recorded in USD; other currencies are display conversions.">
-                <select className="input" value={s.currency ?? 'USD'} onChange={(e) => s.set({ currency: e.target.value as typeof s.currency })}>
-                  {['USD', 'KHR', 'EUR', 'THB'].map((c) => <option key={c}>{c}</option>)}
-                </select>
+                <Select title="Display currency" value={s.currency ?? 'USD'} onChange={(v) => s.set({ currency: v })} options={(['USD', 'KHR', 'EUR', 'THB'] as const).map((c) => ({ value: c, label: c }))} />
               </Field>
               <Field label="KHR per USD" hint="Used for riel amounts in cashflows"><input type="number" className="input" value={s.khrPerUsd} onChange={(e) => s.set({ khrPerUsd: Number(e.target.value) || 4100 })} /></Field>
             </div>
@@ -114,9 +100,7 @@ export default function SettingsPage() {
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label="Default instrument" hint="AUREX analyses XAU/USD spot"><input className="input" value={s.instrument ?? 'XAUUSD'} onChange={(e) => s.set({ instrument: e.target.value.toUpperCase().slice(0, 12) || 'XAUUSD' })} /></Field>
               <Field label="Default timeframe">
-                <select className="input" value={s.defaultTf ?? 'M15'} onChange={(e) => { s.set({ defaultTf: e.target.value }); s.updateChart(0, { tf: e.target.value }); }}>
-                  {TIMEFRAMES.filter((t) => ['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1'].includes(t.id)).map((t) => <option key={t.id} value={t.id}>{t.id}</option>)}
-                </select>
+                <Select title="Default timeframe" value={s.defaultTf ?? 'M15'} onChange={(v) => { s.set({ defaultTf: v }); s.updateChart(0, { tf: v }); }} options={['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1'].map((t) => ({ value: t, label: t }))} />
               </Field>
               <Field label="Default chart layout">
                 <Segmented value={s.layout} onChange={(v) => s.set({ layout: v })} options={[{ value: '1', label: '1 chart' }, { value: '2h', label: '2 side' }, { value: '2v', label: '2 stacked' }, { value: '4', label: '4 charts' }]} />
@@ -124,8 +108,8 @@ export default function SettingsPage() {
               <Field label="Contract size (oz per 1.0 lot)" hint="Journal P&L default; check your broker's XAUUSD specification"><input type="number" className="input" value={s.contractSize} onChange={(e) => s.set({ contractSize: Number(e.target.value) || 100 })} /></Field>
             </div>
             <div className="mt-3 border-t border-white/5 pt-2">
-              <Toggle checked={s.showSessions} onChange={(v) => s.set({ showSessions: v })} label="Show trading sessions on the chart" />
-              <Toggle checked={s.magnet} onChange={(v) => s.set({ magnet: v })} label="Magnet drawings to OHLC" />
+              <SwitchRow checked={s.showSessions} onChange={(v) => s.set({ showSessions: v })} label="Show trading sessions on the chart" />
+              <SwitchRow checked={s.magnet} onChange={(v) => s.set({ magnet: v })} label="Magnet drawings to OHLC" />
               <p className="text-xs text-ink-400">Indicator preferences and saved presets are managed from the chart's indicator panel ({s.indicatorTemplates.length} saved).</p>
             </div>
           </Section>
@@ -146,7 +130,7 @@ export default function SettingsPage() {
             <p className="mb-2 text-xs text-ink-400">Browser permission: <b className="text-ink-200">{notifPerm}</b>{notifPerm === 'default' && <button className="ml-2 text-gold-300 underline" onClick={() => Notification.requestPermission()}>Allow</button>}{notifPerm === 'denied' && ' — re-enable it in your browser/site settings.'}</p>
             <div className="divide-y divide-white/5">
               {NOTIFY.map((n) => (
-                <Toggle key={n.key} checked={!!s.notifications?.[n.key]} onChange={(v) => s.set({ notifications: { ...s.notifications, [n.key]: v } })} label={n.label} hint={n.hint} />
+                <SwitchRow key={n.key} checked={!!s.notifications?.[n.key]} onChange={(v) => s.set({ notifications: { ...s.notifications, [n.key]: v } })} label={n.label} hint={n.hint} />
               ))}
             </div>
           </Section>
@@ -170,7 +154,7 @@ export default function SettingsPage() {
           </Section>
 
           <Section id="data" title="Data export" desc="Download everything you have stored: journal, cashflows, strategies, backtests, scripts, alerts, drawings, signals, conversations and settings.">
-            <button className="btn-gold" onClick={exportData} disabled={exporting}><Download size={15} /> {exporting ? 'Preparing…' : 'Export all data (JSON)'}</button>
+            <Button variant="gold" onClick={exportData} loading={exporting}>{!exporting && <Download size={15} />} {exporting ? 'Preparing…' : 'Export all data (JSON)'}</Button>
             <p className="mt-2 text-xs text-ink-400">Journal CSV export is also available on the Journal page.</p>
           </Section>
 

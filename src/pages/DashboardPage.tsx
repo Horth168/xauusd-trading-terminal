@@ -17,6 +17,7 @@ import { ASSISTANT_QUESTIONS } from '../ai/answers';
 import { groupPnl, netOf, splitCashflows, summarize, periodRange, type AccountBalance, type CashFlow, type JournalTrade } from '../journal/stats';
 import { byStrategy, bestWorst, heatAlpha, monthGrid, monthSummary, NO_STRATEGY, compactSigned } from '../journal/analytics';
 import { EquityChart, PnlBars } from '../components/charts';
+import { Button } from '../components/ui';
 import { FeedBadge } from '../components/FeedStatus';
 import type { AlertDoc } from '../alerts/engine';
 
@@ -29,12 +30,12 @@ function Kpi({ label, value, sub, tone, to }: { label: string; value: ReactNode;
   const body = (
     <>
       <div className="eyebrow">{label}</div>
-      <div className={`num mt-1.5 truncate text-[22px] font-semibold leading-tight ${tone ?? 'text-ink-100'}`}>{value}</div>
-      {sub && <div className="mt-1 truncate text-[11.5px] text-ink-400">{sub}</div>}
+      <div className={`num mt-1.5 break-words text-[21px] font-semibold leading-tight md:text-[22px] ${tone ?? 'text-ink-100'}`}>{value}</div>
+      {sub && <div className="mt-1 text-[11.5px] leading-snug text-ink-400">{sub}</div>}
     </>
   );
   return to
-    ? <Link to={to} className="card block p-4 transition-colors hover:border-white/15">{body}</Link>
+    ? <Link to={to} className="card card-link block p-4">{body}</Link>
     : <div className="card p-4">{body}</div>;
 }
 
@@ -159,10 +160,10 @@ export default function DashboardPage() {
   const noTrades = !trades.loading && trades.items.length === 0;
 
   return (
-    <div className="mx-auto max-w-7xl space-y-4 md:space-y-5">
+    <div className="stagger mx-auto max-w-7xl space-y-4 md:space-y-5">
       {/* Top: market + AI decision */}
       <div className="grid gap-4 md:gap-5 lg:grid-cols-[1.25fr_1fr]">
-        <section className="card relative overflow-hidden p-5 md:p-6">
+        <section className="card-gold relative overflow-hidden p-5 md:p-6">
           <div className="pointer-events-none absolute -right-24 -top-28 h-72 w-72 rounded-full bg-gold-400/[0.07] blur-3xl" />
           <MarketHero />
           <div className="mt-5 border-t border-white/5 pt-4">
@@ -176,7 +177,7 @@ export default function DashboardPage() {
         </section>
 
         <Panel title="Latest AI analysis" icon={<Bot size={17} className="text-gold-400" />}
-          action={<button className="btn h-8 px-2.5 text-xs" onClick={a.run} disabled={a.running} aria-label="Run analysis">{a.running ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />} Analyze</button>}>
+          action={<Button className="!h-9 px-3 text-xs" onClick={a.run} loading={a.running} aria-label="Run analysis">{!a.running && <RefreshCw size={13} />} Analyze</Button>}>
           {!r ? (
             <p className="text-sm text-ink-400">{a.error ?? (a.running ? 'Analysing closed candles…' : 'Waiting for candle data. Configure Twelve Data or Pyth in Settings → Market data.')}</p>
           ) : (
@@ -201,7 +202,7 @@ export default function DashboardPage() {
       </div>
 
       {/* KPI cards */}
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+      <div className="stagger grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
         <Kpi label="Today's P&L" value={signedUsd(j.today.netPnl)} tone={pnlClass(j.today.netPnl)} sub={`${j.today.totalTrades} trades`} to="/journey" />
         <Kpi label="This month" value={signedUsd(j.month.netPnl)} tone={pnlClass(j.month.netPnl)} sub={`${j.month.totalTrades} trades`} to="/calendar" />
         <Kpi label="Total net P&L" value={signedUsd(j.all.netPnl)} tone={pnlClass(j.all.netPnl)} sub="trading only · excl. deposits" to="/analytics" />
@@ -236,7 +237,7 @@ export default function DashboardPage() {
             <ul className="divide-y divide-white/5">
               {recentSignals.map((s) => (
                 <li key={s.id}>
-                  <button className="flex w-full items-center gap-3 py-2.5 text-left" onClick={() => nav(`/signals/${encodeURIComponent(s.id)}`)}>
+                  <button className="-mx-2 flex w-[calc(100%+16px)] items-center gap-3 rounded-xl px-2 py-2.5 text-left transition-colors duration-200 hover:bg-white/[0.04] active:scale-[0.99]" onClick={() => nav(`/signals/${encodeURIComponent(s.id)}`)}>
                     <DecisionBadge decision={s.side} />
                     <div className="min-w-0 flex-1">
                       <div className="num truncate text-[13px] text-ink-200">{num(s.plan.entryRef)} · SL {num(s.plan.sl)} · TP1 {num(s.plan.tp1)}</div>
@@ -287,7 +288,7 @@ export default function DashboardPage() {
           <p className="mb-3 text-xs text-ink-400">Answers use your real analysis, signals and journal. It never places trades.</p>
           <div className="flex flex-wrap gap-2">
             {ASSISTANT_QUESTIONS.slice(0, 5).map((q) => (
-              <Link key={q} to={`/assistant?q=${encodeURIComponent(q)}`} className="rounded-full border border-white/10 px-3 py-1.5 text-xs text-ink-200 transition-colors hover:border-gold-400/40 hover:text-gold-200">{q}</Link>
+              <Link key={q} to={`/assistant?q=${encodeURIComponent(q)}`} className="rounded-full border border-white/10 bg-white/[0.02] px-3.5 py-2 text-xs text-ink-200 transition-all duration-200 hover:-translate-y-px hover:border-gold-400/40 hover:text-gold-200 active:scale-95">{q}</Link>
             ))}
           </div>
           {j.flowCount > 0 && <p className="mt-4 text-[11px] text-ink-500">Deposits/withdrawals are tracked separately on the Funds page and never count as trading P&L.</p>}

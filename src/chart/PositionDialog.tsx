@@ -111,21 +111,21 @@ export function PositionDialog() {
           <button onClick={() => flip('short')} className={`flex h-11 items-center justify-center gap-2 rounded-xl text-sm font-semibold transition-all active:scale-[0.98] ${side === 'short' ? 'bg-down text-white' : 'bg-ink-800 text-ink-300'}`}><ArrowDownRight size={17} /> Short / Sell</button>
         </div>
 
-        {row('Entry price', entry, setEntry, tick ? <button className="text-gold-400" onClick={() => setEntry((side === 'long' ? tick.ask ?? tick.bid : tick.bid).toFixed(digits))}>Use market {num(side === 'long' ? tick.ask ?? tick.bid : tick.bid, digits)}</button> : undefined)}
+        {row('Entry price', entry, setEntry, tick ? <button className="min-h-[28px] text-gold-400 transition-colors hover:text-gold-300" onClick={() => setEntry((side === 'long' ? tick.ask ?? tick.bid : tick.bid).toFixed(digits))}>Use market {num(side === 'long' ? tick.ask ?? tick.bid : tick.bid, digits)}</button> : undefined)}
         {row('Stop loss', sl, setSl, Number.isFinite(riskPx) ? `${num(Math.abs(riskPx), digits)} · ${pts(riskPx)} pts` : undefined, 'text-down')}
         {row('Take profit', tp, setTp, Number.isFinite(rewardPx) ? `${num(Math.abs(rewardPx), digits)} · ${pts(rewardPx)} pts` : undefined, 'text-up')}
-        <div className="flex justify-end gap-1.5">
-          {[1, 1.5, 2, 3].map((r) => <button key={r} className="chip border border-white/5" onClick={() => setRR(r)}>TP {r}R</button>)}
+        <div className="flex flex-wrap justify-end gap-1.5">
+          {[1, 1.5, 2, 3].map((r) => <button key={r} className="chip border border-white/5 bg-white/[0.03]" onClick={() => setRR(r)}>TP {r}R</button>)}
         </div>
         {row('Lot size', lots, setLots, `${contract} oz per lot`)}
 
-        <div className="grid grid-cols-3 gap-2 rounded-2xl border border-white/5 bg-ink-900 p-3 text-center">
-          <div><div className="text-[11px] uppercase tracking-wider text-ink-400">Risk</div><div className="mt-1 font-semibold tabular-nums text-down">{Number.isFinite(riskUsd) ? `-$${num(Math.abs(riskUsd))}` : '—'}</div></div>
-          <div><div className="text-[11px] uppercase tracking-wider text-ink-400">Reward</div><div className="mt-1 font-semibold tabular-nums text-up">{Number.isFinite(rewardUsd) ? `+$${num(Math.abs(rewardUsd))}` : '—'}</div></div>
-          <div><div className="text-[11px] uppercase tracking-wider text-ink-400">R : R</div><div className="mt-1 font-semibold tabular-nums text-gold-300">{Number.isFinite(rr) && rr > 0 ? `1 : ${rr.toFixed(2)}` : '—'}</div></div>
+        <div className="grid grid-cols-3 gap-2 rounded-2xl border border-white/5 bg-ink-900 p-3 text-center [&>div]:min-w-0">
+          <div><div className="text-[11px] uppercase tracking-wider text-ink-400">Risk</div><div className="mt-1 break-words text-sm font-semibold tabular-nums text-down md:text-base">{Number.isFinite(riskUsd) ? `-$${num(Math.abs(riskUsd))}` : '—'}</div></div>
+          <div><div className="text-[11px] uppercase tracking-wider text-ink-400">Reward</div><div className="mt-1 break-words text-sm font-semibold tabular-nums text-up md:text-base">{Number.isFinite(rewardUsd) ? `+$${num(Math.abs(rewardUsd))}` : '—'}</div></div>
+          <div><div className="text-[11px] uppercase tracking-wider text-ink-400">R : R</div><div className="mt-1 break-words text-sm font-semibold tabular-nums text-gold-300 md:text-base">{Number.isFinite(rr) && rr > 0 ? `1 : ${rr.toFixed(2)}` : '—'}</div></div>
         </div>
         {wrongSide && <p className="rounded-xl bg-down/10 px-3 py-2 text-sm text-down">For a {side}, the stop loss must be {side === 'long' ? 'below' : 'above'} the entry and the take profit {side === 'long' ? 'above' : 'below'} it.</p>}
-        <p className="text-[11px] text-ink-400">This is a planning tool on your chart — it does not place an order with your broker.</p>
+        <p className="text-[11px] leading-snug text-ink-400">This is a planning tool on your chart — it does not place an order with your broker.</p>
       </div>
     </Modal>
   );

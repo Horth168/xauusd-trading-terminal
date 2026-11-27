@@ -1,8 +1,9 @@
 import { providerLabel } from '../market/providers/labels';
+import { dialog } from '../components/dialogs';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { AlertTriangle, BarChart2, BookOpen, Download, Eye, GitCompare, History, Info, Layers, Loader2, Play, Plus, RotateCcw, Save, Trash2, X } from 'lucide-react';
-import { Field, Modal, PageHeader, Segmented, Stat } from '../components/ui';
+import { Button, Checkbox, Field, Modal, PageHeader, Segmented, Select, Skeleton, Stat, type SelectOption } from '../components/ui';
 import { InputControl } from '../chart/IndicatorDialogs';
 import { STRATEGIES } from '../backtest/strategies';
 import { LIBRARY, LIBRARY_MAP, libraryConfig, libraryParams } from '../backtest/library';
@@ -82,6 +83,8 @@ export default function BacktestPage() {
   const [cmp, setCmp] = useState<{ rows: CompareRow[]; tf: string; from: number; to: number; bars: number; ratio: number } | null>(null);
   const [cmpProgress, setCmpProgress] = useState<string | null>(null);
   const [sessionRuns, setSessionRuns] = useState<SessionRun[]>([]);
+  const [saving, setSaving] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const barsCache = useRef<{ key: string; bars: Bar[]; source: string } | null>(null);
   const resultsRef = useRef<HTMLDivElement>(null);
 
@@ -96,6 +99,12 @@ export default function BacktestPage() {
     { id: 'supertrend', name: 'Supertrend indicator signals', inputs: [{ id: 'length', label: 'ATR length', type: 'int' as const, default: 10 }, { id: 'mult', label: 'Factor', type: 'float' as const, default: 3 }], code: undefined, group: 'other' },
     ...scripts.map((s) => ({ id: `custom:${s.id}`, name: `${s.name} (my ${s.kind})`, inputs: s.inputs, code: s.code, group: 'mine' })),
   ], [scripts]);
+  const strategySelectOptions = useMemo<SelectOption<string>[]>(() => {
+    const groups = { library: `Strategy library (${LIBRARY.length})`, ai: 'AI analyst', other: 'Other built-in', mine: 'My scripts' } as const;
+    return (Object.keys(groups) as (keyof typeof groups)[]).flatMap((g) => strategyOptions.filter((s) => s.group === g).map((s) => ({
+      value: s.id, label: s.name, group: groups[g], hint: LIBRARY_MAP.get(s.id)?.category,
+    })));
+  }, [strategyOptions]);
   const strat = strategyOptions.find((s) => s.id === stratType) ?? strategyOptions[0];
   const lib = LIBRARY_MAP.get(strat.id);
 
@@ -203,7 +212,7 @@ export default function BacktestPage() {
 
   const save = async () => {
     if (!result) return;
-    const name = prompt('Name this backtest', `${result.strategyName} ${result.tf} ${fmtDate(result.firstBar, tz)}–${fmtDate(result.lastBar, tz)}`);
+    const name = await dialog.prompt({ title: 'Save backtest', label: 'Name', defaultValue: `${result.strategyName} ${result.tf} ${fmtDate(result.firstBar, tz)}–${fmtDate(result.lastBar, tz)}`, confirmLabel: 'Save' });
     if (!name) return;
     await saveDoc<SavedBacktest>('backtests', {
       name, strategy: { type: strat.id, params, name: result.strategyName }, tf: result.tf, from, to, source: result.source, config: cfg, stats: sanitize(result.stats), monthly: result.monthly,
@@ -222,6 +231,9 @@ export default function BacktestPage() {
       r_multiple: Number.isFinite(t.rMultiple) ? t.rMultiple.toFixed(2) : '', bars: t.bars, mfe: t.mfe.toFixed(2), mae: t.mae.toFixed(2), balance_after: t.balanceAfter.toFixed(2),
     }))));
   };
+
+  const doSave = async () => { setSaving(true); try { await save(); } finally { setSaving(false); } };
+  const doExport = () => { setExporting(true); setTimeout(() => { try { exportCsv(); } finally { setExporting(false); } }, 30); };
 
   const sortedTrades = useMemo(() => {
     if (!result) return [];
@@ -243,20 +255,15 @@ export default function BacktestPage() {
 
       <div className="grid gap-4 lg:grid-cols-[360px_1fr]">
         {/* Config */}
-        <div className="card space-y-4 p-4 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:overflow-y-auto">
+        <div className="card min-w-0 space-y-5 p-4 md:p-5 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:overflow-y-auto">
           <Section title="Strategy">
-            <select className="input" value={stratType} onChange={(e) => pickStrategy(e.target.value)} aria-label="Strategy">
-              {([['library', `Strategy library (${LIBRARY.length})`], ['ai', 'AI analyst'], ['other', 'Other built-in'], ['mine', 'My scripts']] as const).map(([g, label]) => {
-                const opts = strategyOptions.filter((s) => s.group === g);
-                return opts.length ? <optgroup key={g} label={label}>{opts.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</optgroup> : null;
-              })}
-            </select>
+            <Select value={stratType} onChange={(v) => pickStrategy(v)} options={strategySelectOptions} label="Strategy" title="Choose strategy" />
             {lib && (
-              <div className="mt-2 rounded-xl bg-ink-900 p-3 text-[11px] text-ink-400">
+              <div className="card-gold mt-2 p-3 text-xs leading-relaxed text-ink-400">
                 <p className="text-ink-300">{lib.description}</p>
                 <p className="mt-1.5">Recommended <b className="text-ink-200">{lib.timeframe}</b> · SL {lib.stopLoss} · TP {lib.takeProfit}</p>
                 <div className="mt-2 flex flex-wrap gap-1">
-                  <button className="chip" onClick={() => pickStrategy(lib.id, true)}><RotateCcw size={11} className="inline" /> Reset to defaults ({lib.defaults.tf}, {lib.defaults.days} d)</button>
+                  <button className="chip h-auto bg-white/[0.04] text-left" onClick={() => pickStrategy(lib.id, true)}><RotateCcw size={12} className="mr-1 inline shrink-0" /> Reset to defaults ({lib.defaults.tf}, {lib.defaults.days} d)</button>
                 </div>
               </div>
             )}
@@ -265,21 +272,21 @@ export default function BacktestPage() {
                 {strat.inputs.map((d) => <Field key={d.id} label={d.label}><InputControl def={d} value={params[d.id] ?? d.default} onChange={(v) => setParams((p) => ({ ...p, [d.id]: v }))} /></Field>)}
               </div>
             )}
-            <Field label="Direction" className="mt-2"><Segmented value={cfg.direction} onChange={(v) => c({ direction: v })} options={[{ value: 'both', label: 'Long & Short' }, { value: 'long', label: 'Long only' }, { value: 'short', label: 'Short only' }]} /></Field>
-            <label className="mt-2 flex items-center gap-2 text-xs text-ink-300"><input type="checkbox" className="accent-gold-500" checked={cfg.exitOnSignal} onChange={(e) => c({ exitOnSignal: e.target.checked })} /> Exit on strategy exit/opposite signal</label>
-            <label className="mt-1 flex items-center gap-2 text-xs text-ink-300"><input type="checkbox" className="accent-gold-500" checked={cfg.reverseOnOpposite} onChange={(e) => c({ reverseOnOpposite: e.target.checked })} /> Reverse position on opposite signal</label>
+            <Field label="Direction" className="mt-2"><Segmented full value={cfg.direction} onChange={(v) => c({ direction: v })} options={[{ value: 'both', label: 'Long & Short' }, { value: 'long', label: 'Long only' }, { value: 'short', label: 'Short only' }]} /></Field>
+            <Checkbox className="mt-2" checked={cfg.exitOnSignal} onChange={(v) => c({ exitOnSignal: v })} label="Exit on strategy exit/opposite signal" />
+            <Checkbox checked={cfg.reverseOnOpposite} onChange={(v) => c({ reverseOnOpposite: v })} label="Reverse position on opposite signal" />
           </Section>
 
           <Section title="Market & period">
             <div className="grid grid-cols-2 gap-2">
               <Field label="Symbol"><input className="input" value={`XAU/USD spot${source ? ` (${providerLabel(source)})` : ''}`} disabled /></Field>
               <Field label="Timeframe">
-                <select className="input" value={tf} onChange={(e) => setTf(e.target.value)}>{TIMEFRAMES.map((t) => <option key={t.id} value={t.id}>{t.id}</option>)}</select>
+                <Select value={tf} onChange={setTf} options={TIMEFRAMES.map((t) => ({ value: t.id, label: t.id }))} title="Timeframe" />
               </Field>
               <Field label={`Start (${tz})`}><input type="datetime-local" className="input" value={toLocalInput(from, tz)} onChange={(e) => setFrom(fromLocalInput(e.target.value, tz))} /></Field>
               <Field label="End"><input type="datetime-local" className="input" value={toLocalInput(to, tz)} onChange={(e) => setTo(fromLocalInput(e.target.value, tz))} /></Field>
             </div>
-            <div className="mt-2 flex flex-wrap gap-1">{[[30, '1M'], [90, '3M'], [180, '6M'], [365, '1Y'], [730, '2Y']].map(([d, l]) => <button key={l} className="chip" onClick={() => range(d as number)}>{l}</button>)}</div>
+            <div className="mt-2 flex flex-wrap gap-1.5">{[[30, '1M'], [90, '3M'], [180, '6M'], [365, '1Y'], [730, '2Y']].map(([d, l]) => <button key={l} className="chip" onClick={() => range(d as number)}>{l}</button>)}</div>
             {lib && tf !== lib.defaults.tf && <p className="mt-1 text-[11px] text-ink-400">Library default timeframe for this strategy is {lib.defaults.tf}.</p>}
           </Section>
 
@@ -288,9 +295,8 @@ export default function BacktestPage() {
               <Field label="Initial balance ($)"><Num v={cfg.initialBalance} on={(v) => c({ initialBalance: v })} /></Field>
               <Field label="Leverage (1:x)"><Num v={cfg.leverage} on={(v) => c({ leverage: v })} /></Field>
               <Field label="Sizing">
-                <select className="input" value={cfg.sizing.mode} onChange={(e) => c({ sizing: e.target.value === 'fixed' ? { mode: 'fixed', lots: 0.1 } : { mode: 'risk', riskPct: 1 } })}>
-                  <option value="risk">% risk per trade</option><option value="fixed">Fixed lot</option>
-                </select>
+                <Select value={cfg.sizing.mode} onChange={(v) => c({ sizing: v === 'fixed' ? { mode: 'fixed', lots: 0.1 } : { mode: 'risk', riskPct: 1 } })} title="Position sizing"
+                  options={[{ value: 'risk', label: '% risk per trade' }, { value: 'fixed', label: 'Fixed lot' }]} />
               </Field>
               {cfg.sizing.mode === 'fixed'
                 ? <Field label="Lots"><Num v={cfg.sizing.lots} step={0.01} on={(v) => c({ sizing: { mode: 'fixed', lots: v } })} /></Field>
@@ -304,23 +310,23 @@ export default function BacktestPage() {
 
           <Section title="Stop loss">
             <div className="grid grid-cols-2 gap-2">
-              <select className="input" value={cfg.sl.mode} onChange={(e) => c({ sl: { ...cfg.sl, mode: e.target.value as BacktestConfig['sl']['mode'] } })} aria-label="Stop-loss method">
-                <option value="atr">ATR multiple</option><option value="points">Fixed $ distance</option><option value="signal">From strategy (structural)</option><option value="none">None</option>
-              </select>
+              <div className={cfg.sl.mode === 'atr' || cfg.sl.mode === 'points' ? 'min-w-0' : 'col-span-2 min-w-0'}>
+                <Select<BacktestConfig['sl']['mode']> value={cfg.sl.mode} onChange={(v) => c({ sl: { ...cfg.sl, mode: v } })} label="Stop-loss method" title="Stop-loss method"
+                  options={[{ value: 'atr', label: 'ATR multiple' }, { value: 'points', label: 'Fixed $ distance' }, { value: 'signal', label: 'From strategy (structural)' }, { value: 'none', label: 'None' }]} />
+              </div>
               {(cfg.sl.mode === 'atr' || cfg.sl.mode === 'points') && <Num v={cfg.sl.value} step={0.1} on={(v) => c({ sl: { ...cfg.sl, value: v } })} />}
             </div>
-            {cfg.sl.mode === 'signal' && !strat.id.startsWith('ai:') && !strat.code && !['supertrend_follow', 'donchian_breakout', 'smc_bos_fvg', 'liquidity_sweep'].includes(strat.id) && <p className="mt-1 text-[11px] text-gold-300">This strategy does not define a structural stop — its signals will be skipped. Choose ATR or fixed distance.</p>}
+            {cfg.sl.mode === 'signal' && !strat.id.startsWith('ai:') && !strat.code && !['supertrend_follow', 'donchian_breakout', 'smc_bos_fvg', 'liquidity_sweep'].includes(strat.id) && <p className="mt-1.5 text-xs leading-snug text-gold-300">This strategy does not define a structural stop — its signals will be skipped. Choose ATR or fixed distance.</p>}
           </Section>
 
           <Section title="Take profit">
-            <select className="input" value={cfg.tp.mode} onChange={(e) => c({ tp: { ...cfg.tp, mode: e.target.value as BacktestConfig['tp']['mode'] } })} aria-label="Take-profit method">
-              <option value="rr">Risk:Reward multiple</option><option value="atr">ATR multiple</option><option value="points">Fixed $ distance</option><option value="signal">From strategy</option><option value="none">None (exit on signal)</option>
-            </select>
+            <Select<BacktestConfig['tp']['mode']> value={cfg.tp.mode} onChange={(v) => c({ tp: { ...cfg.tp, mode: v } })} label="Take-profit method" title="Take-profit method"
+              options={[{ value: 'rr', label: 'Risk:Reward multiple' }, { value: 'atr', label: 'ATR multiple' }, { value: 'points', label: 'Fixed $ distance' }, { value: 'signal', label: 'From strategy' }, { value: 'none', label: 'None (exit on signal)' }]} />
             {['rr', 'atr', 'points'].includes(cfg.tp.mode) && (
               <div className="mt-2 space-y-1">
                 {cfg.tp.levels.map((lv, i) => (
-                  <div key={i} className="flex items-center gap-1 text-xs">
-                    <span className="w-8 text-ink-400">TP{i + 1}</span>
+                  <div key={i} className="flex min-w-0 items-center gap-1.5 text-xs">
+                    <span className="w-8 shrink-0 text-ink-400">TP{i + 1}</span>
                     <Num v={lv.value} step={0.1} on={(v) => c({ tp: { ...cfg.tp, levels: cfg.tp.levels.map((x, k) => (k === i ? { ...x, value: v } : x)) } })} />
                     <span className="text-ink-400">close</span>
                     <Num v={lv.closePct} step={5} on={(v) => c({ tp: { ...cfg.tp, levels: cfg.tp.levels.map((x, k) => (k === i ? { ...x, closePct: v } : x)) } })} />
@@ -329,33 +335,30 @@ export default function BacktestPage() {
                   </div>
                 ))}
                 {cfg.tp.levels.length < 4 && <button className="chip" onClick={() => c({ tp: { ...cfg.tp, levels: [...cfg.tp.levels.map((l) => ({ ...l, closePct: 50 })), { value: (cfg.tp.levels.at(-1)?.value ?? 1) + 1, closePct: 50 }] } })}><Plus size={12} className="inline" /> add level</button>}
-                <p className="text-[10px] text-ink-400">The last level closes whatever remains.</p>
+                <p className="text-[11px] text-ink-400">The last level closes whatever remains.</p>
               </div>
             )}
           </Section>
 
           <Section title="Trade management">
-            <label className="flex items-center gap-2 text-xs text-ink-300"><input type="checkbox" className="accent-gold-500" checked={cfg.breakeven.enabled} onChange={(e) => c({ breakeven: { ...cfg.breakeven, enabled: e.target.checked } })} /> Move SL to break-even</label>
+            <Checkbox checked={cfg.breakeven.enabled} onChange={(v) => c({ breakeven: { ...cfg.breakeven, enabled: v } })} label="Move SL to break-even" />
             {cfg.breakeven.enabled && (
               <div className="mt-1 grid grid-cols-2 gap-2">
                 <Field label="Trigger at R"><Num v={cfg.breakeven.triggerR} step={0.1} on={(v) => c({ breakeven: { ...cfg.breakeven, triggerR: v } })} /></Field>
                 <Field label="Offset ($)"><Num v={cfg.breakeven.offset} step={0.05} on={(v) => c({ breakeven: { ...cfg.breakeven, offset: v } })} /></Field>
               </div>
             )}
-            <label className="mt-2 flex items-center gap-2 text-xs text-ink-300"><input type="checkbox" className="accent-gold-500" checked={cfg.trailing.enabled} onChange={(e) => c({ trailing: { ...cfg.trailing, enabled: e.target.checked } })} /> Trailing stop (updated at candle close)</label>
+            <Checkbox className="mt-1" checked={cfg.trailing.enabled} onChange={(v) => c({ trailing: { ...cfg.trailing, enabled: v } })} label="Trailing stop (updated at candle close)" />
             {cfg.trailing.enabled && (
               <div className="mt-1 grid grid-cols-3 gap-2">
-                <Field label="Mode"><select className="input" value={cfg.trailing.mode} onChange={(e) => c({ trailing: { ...cfg.trailing, mode: e.target.value as 'atr' | 'points' } })}><option value="atr">ATR×</option><option value="points">$</option></select></Field>
+                <Field label="Mode"><Select<'atr' | 'points'> value={cfg.trailing.mode} onChange={(v) => c({ trailing: { ...cfg.trailing, mode: v } })} title="Trailing mode" options={[{ value: 'atr', label: 'ATR×' }, { value: 'points', label: '$' }]} /></Field>
                 <Field label="Distance"><Num v={cfg.trailing.distance} step={0.1} on={(v) => c({ trailing: { ...cfg.trailing, distance: v } })} /></Field>
                 <Field label="Start at R"><Num v={cfg.trailing.activateR} step={0.1} on={(v) => c({ trailing: { ...cfg.trailing, activateR: v } })} /></Field>
               </div>
             )}
             <Field label="Intrabar assumption (SL & TP in same candle)" className="mt-2">
-              <select className="input" value={cfg.intrabar} onChange={(e) => c({ intrabar: e.target.value as BacktestConfig['intrabar'] })}>
-                <option value="pessimistic">Conservative — stop loss first (default)</option>
-                <option value="ohlc">OHLC path — O→L→H→C if bullish candle</option>
-                <option value="optimistic">Optimistic — target first</option>
-              </select>
+              <Select<BacktestConfig['intrabar']> value={cfg.intrabar} onChange={(v) => c({ intrabar: v })} title="Intrabar assumption"
+                options={[{ value: 'pessimistic', label: 'Conservative — stop loss first (default)' }, { value: 'ohlc', label: 'OHLC path — O→L→H→C if bullish candle' }, { value: 'optimistic', label: 'Optimistic — target first' }]} />
             </Field>
           </Section>
 
@@ -363,21 +366,21 @@ export default function BacktestPage() {
             <Field label={`In-sample / out-of-sample split: ${Math.round(splitRatio * 100)} / ${Math.round((1 - splitRatio) * 100)}`}>
               <input type="range" min={50} max={90} step={5} value={Math.round(splitRatio * 100)} onChange={(e) => setSplitRatio(Number(e.target.value) / 100)} className="w-full accent-gold-500" />
             </Field>
-            <label className="mt-2 flex items-start gap-2 rounded-xl bg-ink-900 p-3 text-xs text-ink-300">
-              <input type="checkbox" className="mt-0.5 accent-gold-500" checked={validate} onChange={(e) => setValidate(e.target.checked)} />
-              <span><b className="text-ink-100">Extra checks</b> — walk-forward windows, Monte Carlo resampling, automated look-ahead check and overfitting warnings.</span>
-            </label>
+            <Checkbox className="card-quiet mt-2 px-3 py-2.5" checked={validate} onChange={setValidate} label={<b className="text-ink-100">Extra checks</b>}
+              hint="Walk-forward windows, Monte Carlo resampling, automated look-ahead check and overfitting warnings." />
           </Section>
 
-          {strat.id.startsWith('ai:') && <p className="text-[11px] text-ink-400">AI strategies use your AI settings (Settings → AI analyst) and the same rules as live signals. Stop = strategy's structural stop; TP1/TP2 = 2R/3R.</p>}
-          <button className="btn-gold w-full py-2" onClick={run} disabled={running || !!cmpProgress}>
-            {running ? <><Loader2 size={15} className="animate-spin" /> {progress || 'Running…'}</> : <><Play size={15} /> {result ? 'Re-run backtest' : 'Run backtest'}</>}
-          </button>
-          <button className="btn w-full" onClick={compareAll} disabled={running || !!cmpProgress}>
-            {cmpProgress ? <><Loader2 size={14} className="animate-spin" /> {cmpProgress}</> : <><Layers size={14} /> Compare all {LIBRARY.length} library strategies</>}
-          </button>
-          {autoRun && noSource && <p className="text-xs text-ink-400"><Loader2 size={12} className="mr-1 inline animate-spin" />Waiting for the market-data connection…</p>}
-          {noSource && !autoRun && <p className="text-xs text-down">No candle source connected. Configure Twelve Data (free key) or Pyth in Settings → Market data.</p>}
+          {strat.id.startsWith('ai:') && <p className="text-xs leading-snug text-ink-400">AI strategies use your AI settings (Settings → AI analyst) and the same rules as live signals. Stop = strategy's structural stop; TP1/TP2 = 2R/3R.</p>}
+          <div className="space-y-2">
+            <Button variant="gold" className="!h-auto min-h-[48px] w-full whitespace-normal py-2.5 text-center md:min-h-[42px]" onClick={run} loading={running} disabled={!!cmpProgress}>
+              {running ? <span className="min-w-0">{progress || 'Running…'}</span> : <><Play size={15} className="shrink-0" /> {result ? 'Re-run backtest' : 'Run backtest'}</>}
+            </Button>
+            <Button className="!h-auto min-h-[44px] w-full whitespace-normal py-2 text-center md:min-h-[38px]" onClick={compareAll} loading={!!cmpProgress} disabled={running}>
+              {cmpProgress ? <span className="min-w-0">{cmpProgress}</span> : <><Layers size={14} className="shrink-0" /> Compare all {LIBRARY.length} library strategies</>}
+            </Button>
+          </div>
+          {autoRun && noSource && <p className="flex items-center gap-2 text-xs text-ink-400"><span className="spinner !h-3 !w-3" />Waiting for the market-data connection…</p>}
+          {noSource && !autoRun && <p className="text-xs leading-snug text-down">No candle source connected. Configure Twelve Data (free key) or Pyth in Settings → Market data.</p>}
         </div>
 
         {/* Results */}
@@ -386,16 +389,16 @@ export default function BacktestPage() {
             <div className="card flex flex-wrap items-start gap-3 border-down/40 p-4 text-sm text-down">
               <AlertTriangle size={16} className="mt-0.5 shrink-0" />
               <div className="min-w-0 flex-1"><div className="font-semibold">Backtest could not run</div><div className="mt-0.5 break-words text-ink-300">{error}</div></div>
-              <div className="flex gap-2">
-                <button className="btn" onClick={run} disabled={running}><RotateCcw size={14} /> Retry</button>
+              <div className="flex flex-wrap gap-2">
+                <Button onClick={run} loading={running}>{!running && <RotateCcw size={14} />} Retry</Button>
                 {noSource && <button className="btn" onClick={() => nav('/settings')}>Settings</button>}
               </div>
             </div>
           )}
           {!result && !error && !running && !cmp && (
-            <div className="card p-6 text-sm text-ink-300">
+            <div className="card p-4 text-sm text-ink-300 md:p-6">
               <h3 className="mb-2 flex items-center gap-2 font-semibold text-ink-100"><Info size={16} className="text-gold-400" /> How this tester works</h3>
-              <ul className="list-disc space-y-1 pl-5 text-ink-400">
+              <ul className="list-disc space-y-1.5 pl-5 leading-relaxed text-ink-400">
                 <li>Uses real OHLC candles from your active feed ({source ? `${providerLabel(source)} spot XAU/USD — can differ from your broker's CFD prices` : 'none connected'}). Nothing is simulated or randomised. Free data plans download in pages with pauses; candles are cached on this device.</li>
                 <li>Signals are computed on the candle close with causal indicators; orders fill at the next candle's open. Only closed candles are used — no look-ahead, no repainting.</li>
                 <li>Pick a strategy from the library (or open one from the Strategy Library page) and press Run.</li>
@@ -403,43 +406,47 @@ export default function BacktestPage() {
             </div>
           )}
           {running && !result && (
-            <div className="card flex items-center gap-3 p-6 text-sm text-ink-300"><Loader2 size={18} className="animate-spin text-gold-400" /> {progress || 'Running…'}</div>
+            <div className="card space-y-3 p-4 md:p-6" aria-busy="true">
+              <div className="flex items-center gap-3 text-sm text-ink-300"><Loader2 size={18} className="shrink-0 animate-spin text-gold-400" /> <span className="min-w-0">{progress || 'Running…'}</span></div>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">{[0, 1, 2, 3, 4, 5].map((i) => <Skeleton key={i} className="h-20 rounded-2xl" />)}</div>
+              <Skeleton className="h-48 rounded-2xl" />
+            </div>
           )}
           {result && st && (
             <>
               <div className="flex flex-wrap items-center gap-2 text-xs text-ink-400">
-                <span className="rounded bg-ink-800 px-2 py-1 font-medium text-ink-100">{result.strategyName}</span>
-                <span className="rounded bg-ink-800 px-2 py-1">Data: {providerLabel(result.source)} (spot)</span>
-                <span className="rounded bg-ink-800 px-2 py-1">{result.barsCount.toLocaleString()} {result.tf} candles · {fmtDate(result.firstBar, tz)} → {fmtDate(result.lastBar, tz)}</span>
-                <span className="rounded bg-ink-800 px-2 py-1">Spread {usd(cfg.spread)} · slip {usd(cfg.slippage)} · comm {usd(cfg.commissionPerLot)}/lot</span>
+                <span className="max-w-full rounded-lg bg-ink-800 px-2 py-1 font-medium text-ink-100">{result.strategyName}</span>
+                <span className="max-w-full rounded-lg bg-ink-800 px-2 py-1">Data: {providerLabel(result.source)} (spot)</span>
+                <span className="max-w-full rounded-lg bg-ink-800 px-2 py-1">{result.barsCount.toLocaleString()} {result.tf} candles · {fmtDate(result.firstBar, tz)} → {fmtDate(result.lastBar, tz)}</span>
+                <span className="max-w-full rounded-lg bg-ink-800 px-2 py-1">Spread {usd(cfg.spread)} · slip {usd(cfg.slippage)} · comm {usd(cfg.commissionPerLot)}/lot</span>
                 <div className="flex w-full flex-wrap gap-2 sm:ml-auto sm:w-auto">
                   <button className="btn" onClick={() => showOnChart()} disabled={!result.trades.length}><Eye size={14} /> Show on chart</button>
-                  <button className="btn" onClick={exportCsv} disabled={!result.trades.length}><Download size={14} /> CSV</button>
-                  <button className="btn-gold" onClick={save}><Save size={14} /> Save</button>
+                  <Button onClick={doExport} loading={exporting} disabled={!result.trades.length}>{!exporting && <Download size={14} />} CSV</Button>
+                  <Button variant="gold" onClick={doSave} loading={saving}>{!saving && <Save size={14} />} Save</Button>
                 </div>
               </div>
               {[...result.warnings, ...(result.skipped.length ? [`${result.skipped.length} signals skipped (e.g. "${result.skipped[0].reason}")`] : []), ...(st.totalTrades > 0 && st.totalTrades < 30 ? [`Only ${st.totalTrades} trades — statistically weak. Test a longer period before drawing conclusions.`] : [])].map((w) => (
-                <div key={w} className="flex items-center gap-2 rounded-lg border border-gold-600/30 bg-gold-500/5 px-3 py-2 text-xs text-gold-300"><AlertTriangle size={14} className="shrink-0" />{w}</div>
+                <div key={w} className="flex items-start gap-2 rounded-xl border border-gold-600/30 bg-gold-500/5 px-3 py-2 text-xs leading-snug text-gold-300"><AlertTriangle size={14} className="mt-px shrink-0" /><span className="min-w-0 break-words">{w}</span></div>
               ))}
               <StatsGrid st={st} initial={cfg.initialBalance} />
               {result.split && <SplitPanel split={result.split} tz={tz} ratio={result.splitRatio} />}
               {result.validation && <ValidationPanel v={result.validation} initial={cfg.initialBalance} tz={tz} />}
               <div className="grid gap-4 xl:grid-cols-2">
-                <div className="card p-3">
+                <div className="card min-w-0 p-3 md:p-4">
                   <h3 className="mb-2 text-sm font-semibold text-ink-100">Equity curve <span className="font-normal text-ink-400">(incl. open trades, marked at close)</span></h3>
                   <CurveChart kind="equity" data={curveRows.map((p) => ({ label: fmtDate(p.time, tz), value: p.equity }))} />
                 </div>
-                <div className="card p-3">
+                <div className="card min-w-0 p-3 md:p-4">
                   <h3 className="mb-2 text-sm font-semibold text-ink-100">Balance curve <span className="font-normal text-ink-400">(closed trades)</span></h3>
                   <CurveChart kind="balance" data={curveRows.map((p) => ({ label: fmtDate(p.time, tz), value: p.balance }))} />
                 </div>
               </div>
               <div className="grid gap-4 xl:grid-cols-2">
-                <div className="card p-3">
+                <div className="card min-w-0 p-3 md:p-4">
                   <h3 className="mb-2 text-sm font-semibold text-ink-100">Monthly performance</h3>
                   {result.monthly.length ? <MonthlyBars data={result.monthly.map((m) => ({ label: m.month, pnl: m.pnl }))} /> : <p className="text-xs text-ink-400">No closed trades.</p>}
                 </div>
-                <div className="card max-h-[300px] overflow-auto">
+                <div className="card max-h-[300px] min-w-0 overflow-auto overscroll-contain">
                   <table className="table-x text-xs">
                     <thead><tr><th>Month</th><th>Trades</th><th>Win %</th><th>P&L</th><th>Return</th></tr></thead>
                     <tbody>{result.monthly.map((m) => <tr key={m.month}><td>{m.month}</td><td>{m.trades}</td><td>{pct(m.winRate)}</td><td className={`num ${pnlClass(m.pnl)}`}>{signedUsd(m.pnl)}</td><td className={`num ${pnlClass(m.pnl)}`}>{pct(m.returnPct, 2)}</td></tr>)}</tbody>
@@ -449,8 +456,8 @@ export default function BacktestPage() {
               {result.sides && <SidePanel sides={result.sides} />}
               <TradeReplay bars={bars} trades={result.trades} tz={tz} onInspect={(t) => showOnChart(t)} />
               <div className="card overflow-hidden">
-                <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2"><h3 className="text-sm font-semibold text-ink-100">Trade history ({result.trades.length})</h3><span className="text-[11px] text-ink-400">click a column to sort · eye = inspect on main chart</span></div>
-                <div className="max-h-[480px] overflow-auto">
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 py-2.5 md:px-4"><h3 className="text-sm font-semibold text-ink-100">Trade history ({result.trades.length})</h3><span className="text-[11px] leading-snug text-ink-400">tap a column to sort · eye = inspect on main chart</span></div>
+                <div className="max-h-[480px] overflow-auto overscroll-contain">
                   <table className="table-x font-mono text-xs">
                     <thead><tr>
                       {([['id', '#'], ['entryTime', 'Entry'], ['entryPrice', 'Price'], ['lots', 'Lots'], ['initialSl', 'SL'], ['exitTime', 'Exit'], ['exitPrice', 'Exit px'], ['commission', 'Comm.'], ['pnl', 'Net P&L'], ['rMultiple', 'R'], ['bars', 'Bars']] as [keyof Trade, string][]).map(([k, l]) => (
@@ -465,7 +472,7 @@ export default function BacktestPage() {
                           <td>{Number.isFinite(t.initialSl) ? num(t.initialSl) : '—'}</td><td>{fmtDateTime(t.exitTime, tz)}</td><td>{num(t.exitPrice)}</td><td>{usd(t.commission)}</td>
                           <td className={pnlClass(t.pnl)}>{signedUsd(t.pnl)}</td><td className={pnlClass(t.rMultiple)}>{Number.isFinite(t.rMultiple) ? t.rMultiple.toFixed(2) : '—'}</td><td>{t.bars}</td>
                           <td className={t.side === 'long' ? 'text-up' : 'text-down'}>{t.side}</td><td>{t.fills.map((f) => f.reason).join('+')}</td>
-                          <td><button className="btn-icon" title="Inspect on chart" aria-label="Inspect on chart" onClick={() => showOnChart(t)}><Eye size={13} /></button></td>
+                          <td className="!py-1"><button className="btn-icon" title="Inspect on chart" aria-label="Inspect on chart" onClick={() => showOnChart(t)}><Eye size={13} /></button></td>
                         </tr>
                       ))}
                       {!sortedTrades.length && <tr><td colSpan={14} className="py-6 text-center text-ink-400">No trades in this period.</td></tr>}
@@ -482,15 +489,15 @@ export default function BacktestPage() {
 
           {sessionRuns.length > 0 && (
             <div className="card overflow-hidden">
-              <h3 className="flex items-center gap-2 px-3 py-2 text-sm font-semibold text-ink-100"><History size={14} className="text-gold-400" /> This session&apos;s runs <span className="font-normal text-ink-400">(not saved — use Save to keep one)</span></h3>
-              <div className="max-h-60 overflow-auto">
+              <h3 className="flex flex-wrap items-center gap-x-2 gap-y-0.5 px-3 py-2.5 text-sm font-semibold text-ink-100 md:px-4"><History size={14} className="shrink-0 text-gold-400" /> This session&apos;s runs <span className="text-xs font-normal text-ink-400">(not saved — use Save to keep one)</span></h3>
+              <div className="max-h-60 overflow-auto overscroll-contain">
                 <table className="table-x text-xs">
                   <thead><tr><th>Strategy</th><th>TF</th><th>Period</th><th>Trades</th><th>PF</th><th>Net</th><th>Max DD</th><th /></tr></thead>
                   <tbody>{sessionRuns.map((r) => (
                     <tr key={r.key}>
-                      <td className="max-w-[200px] truncate">{r.name}</td><td>{r.tf}</td><td className="text-ink-400">{fmtDate(r.from, tz)} → {fmtDate(r.to, tz)}</td><td>{r.stats.totalTrades}</td>
+                      <td className="max-w-[200px] truncate" title={r.name}>{r.name}</td><td>{r.tf}</td><td className="text-ink-400">{fmtDate(r.from, tz)} → {fmtDate(r.to, tz)}</td><td>{r.stats.totalTrades}</td>
                       <td>{Number.isFinite(r.stats.profitFactor) ? num(r.stats.profitFactor) : '∞'}</td><td className={pnlClass(r.stats.netProfit)}>{signedUsd(r.stats.netProfit)}</td><td>{pct(r.stats.maxDrawdownPct)}</td>
-                      <td><button className="btn-icon" title="Show this result" aria-label="Show this result" onClick={() => { setStratType(r.stratType); setParams(r.params); setCfg(r.cfg); setTf(r.tf); setFrom(r.from); setTo(r.to); setResult(r.result); setBars(barsCache.current?.key.endsWith(`|${r.tf}|${r.from}|${r.to}`) ? barsCache.current.bars : null); }}><BarChart2 size={13} /></button></td>
+                      <td className="!py-1"><button className="btn-icon" title="Show this result" aria-label="Show this result" onClick={() => { setStratType(r.stratType); setParams(r.params); setCfg(r.cfg); setTf(r.tf); setFrom(r.from); setTo(r.to); setResult(r.result); setBars(barsCache.current?.key.endsWith(`|${r.tf}|${r.from}|${r.to}`) ? barsCache.current.bars : null); }}><BarChart2 size={13} /></button></td>
                     </tr>
                   ))}</tbody>
                 </table>
@@ -500,21 +507,21 @@ export default function BacktestPage() {
 
           {saved.items.length > 0 && (
             <div className="card overflow-hidden">
-              <h3 className="flex items-center gap-2 px-3 py-2 text-sm font-semibold text-ink-100"><Save size={14} className="text-gold-400" /> Backtest history (saved)</h3>
-              <div className="max-h-72 overflow-auto">
+              <h3 className="flex items-center gap-2 px-3 py-2.5 text-sm font-semibold text-ink-100 md:px-4"><Save size={14} className="shrink-0 text-gold-400" /> Backtest history (saved)</h3>
+              <div className="max-h-72 overflow-auto overscroll-contain">
                 <table className="table-x text-xs">
                   <thead><tr><th>Name</th><th>TF</th><th>Trades</th><th>Win %</th><th>Net</th><th>PF</th><th>Max DD</th><th>Data</th><th /></tr></thead>
                   <tbody>{[...saved.items].sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0)).map((b) => (
                     <tr key={b.id}>
-                      <td className="max-w-[240px] truncate">{b.name}</td><td>{b.tf}</td><td>{b.stats.totalTrades}</td><td>{pct(b.stats.winRate)}</td>
+                      <td className="max-w-[240px] truncate" title={b.name}>{b.name}</td><td>{b.tf}</td><td>{b.stats.totalTrades}</td><td>{pct(b.stats.winRate)}</td>
                       <td className={pnlClass(b.stats.netProfit)}>{signedUsd(b.stats.netProfit)}</td><td>{num(b.stats.profitFactor)}</td><td>{pct(b.stats.maxDrawdownPct)}</td><td>{b.source}</td>
-                      <td className="flex gap-1">
+                      <td className="!py-1"><div className="flex gap-1">
                         <button className="btn-icon" title="Load result" aria-label="Load result" onClick={() => {
                           setTf(b.tf); setFrom(b.from); setTo(b.to); setCfg(b.config); setStratType(b.strategy.type); setParams(b.strategy.params); setBars(null);
                           setResult({ trades: b.trades, curve: b.curve, stats: b.stats, monthly: b.monthly, skipped: [], warnings: ['Loaded from saved result (trade list may be truncated to 2,000). Re-run to replay trades on candles.'], source: b.source, barsCount: b.barsCount, firstBar: b.from, lastBar: b.to, split: b.split ?? null, strategyName: b.strategy.name, tf: b.tf, splitRatio: b.splitRatio ?? 0.7 });
                         }}><BarChart2 size={13} /></button>
-                        <button className="btn-icon hover:text-down" title="Delete" aria-label="Delete" onClick={() => confirm(`Delete "${b.name}"?`) && removeDoc('backtests', b.id)}><Trash2 size={13} /></button>
-                      </td>
+                        <button className="btn-icon hover:text-down" title="Delete" aria-label="Delete" onClick={async () => { if (await dialog.confirm({ title: 'Delete backtest?', message: `"${b.name}" will be deleted.`, danger: true })) removeDoc('backtests', b.id); }}><Trash2 size={13} /></button>
+                      </div></td>
                     </tr>
                   ))}</tbody>
                 </table>
@@ -530,7 +537,7 @@ export default function BacktestPage() {
 
 function StatsGrid({ st, initial }: { st: Stats; initial: number }) {
   return (
-    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
+    <div className="stagger grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
       <Stat label="Net profit" value={signedUsd(st.netProfit)} sub={pct(st.returnPct, 2)} tone={st.netProfit >= 0 ? 'up' : 'down'} />
       <Stat label="Total trades" value={st.totalTrades} sub={`${st.longTrades} long · ${st.shortTrades} short`} />
       <Stat label="Win rate" value={pct(st.winRate)} sub={`${st.wins} W · ${st.losses} L${st.breakeven ? ` · ${st.breakeven} BE` : ''}`} />
@@ -578,17 +585,17 @@ function CompareDialog({ open, onClose, items }: { open: boolean; onClose: () =>
   const winners: Record<string, string | null> = { 'Profit factor': best((s) => s.profitFactor), 'Max DD %': best((s) => s.maxDrawdownPct, false), 'Expected payoff': best((s) => s.expectedPayoff), 'Recovery factor': best((s) => s.recoveryFactor) };
   return (
     <Modal open={open} onClose={onClose} title="Compare saved backtests" wide>
-      <div className="mb-3 flex flex-wrap gap-1">
-        {items.map((b) => <button key={b.id} className={`chip ${sel.includes(b.id) ? 'on' : ''}`} onClick={() => setSel((s) => (s.includes(b.id) ? s.filter((x) => x !== b.id) : [...s, b.id]))}>{b.name}</button>)}
+      <div className="mb-3 flex flex-wrap gap-1.5">
+        {items.map((b) => <button key={b.id} className={`chip h-auto max-w-full text-left ${sel.includes(b.id) ? 'on' : 'bg-white/[0.04]'}`} onClick={() => setSel((s) => (s.includes(b.id) ? s.filter((x) => x !== b.id) : [...s, b.id]))}>{b.name}</button>)}
         {!items.length && <p className="text-sm text-ink-400">Save a few backtests first.</p>}
       </div>
       {chosen.length > 0 && (
         <>
           <MultiCurve data={curveData} series={chosen.map((b) => ({ key: b.id, name: b.name }))} />
-          <p className="mb-3 text-[11px] text-ink-400">Equity as % return, x-axis = share of each test's period (tests may cover different dates). Highlighted = best on that robustness metric; net profit is not highlighted on purpose.</p>
-          <div className="overflow-x-auto">
+          <p className="mb-3 text-[11px] leading-snug text-ink-400">Equity as % return, x-axis = share of each test's period (tests may cover different dates). Highlighted = best on that robustness metric; net profit is not highlighted on purpose.</p>
+          <div className="-mx-5 overflow-x-auto px-5 sm:mx-0 sm:px-0">
             <table className="table-x text-xs">
-              <thead><tr><th />{chosen.map((b) => <th key={b.id}>{b.name}<div className="font-normal text-ink-400">{b.tf} · {b.source}</div></th>)}</tr></thead>
+              <thead><tr><th />{chosen.map((b) => <th key={b.id} className="max-w-[180px] !whitespace-normal">{b.name}<div className="font-normal text-ink-400">{b.tf} · {b.source}</div></th>)}</tr></thead>
               <tbody>{rows.map(([l, f]) => <tr key={l}><td className="text-ink-400">{l}</td>{chosen.map((b) => <td key={b.id} className={winners[l] === b.id ? 'font-semibold text-gold-300' : ''}>{f(b.stats)}</td>)}</tr>)}</tbody>
             </table>
           </div>
@@ -599,7 +606,7 @@ function CompareDialog({ open, onClose, items }: { open: boolean; onClose: () =>
 }
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
-  return <div><h3 className="eyebrow mb-2 !text-gold-400">{title}</h3>{children}</div>;
+  return <div className="min-w-0"><h3 className="eyebrow mb-2 !text-gold-400">{title}</h3>{children}</div>;
 }
 
 function Num({ v, on, step = 1 }: { v: number; on: (v: number) => void; step?: number }) {

@@ -4,6 +4,7 @@ import { useSettings } from '../store/settings';
 import { fmtTime, sessionState, TIMEZONES, goldMarketLikelyOpen } from '../lib/time';
 import { num } from '../lib/format';
 import { fmtAge } from '../market/constants';
+import { Select } from './ui';
 
 const STATE_STYLE: Record<string, { dot: string; label: string; text: string }> = {
   live: { dot: 'bg-up live-pulse', label: 'LIVE', text: 'text-up' },
@@ -28,7 +29,7 @@ export function FeedBadge({ compact = false }: { compact?: boolean }) {
       <span className={`h-2 w-2 shrink-0 rounded-full ${st.dot}`} />
       <span className={`whitespace-nowrap text-[11px] font-semibold tracking-wide ${st.text}`}>{st.label}</span>
       {showAge && <span className="whitespace-nowrap font-mono text-[11px] text-ink-400">{fmtAge(age!)}</span>}
-      {!compact && <span className="truncate text-[11px] text-ink-400">{detail}</span>}
+      {!compact && <span className="min-w-0 truncate text-[11px] text-ink-400" title={detail}>{detail}</span>}
     </div>
   );
 }
@@ -53,7 +54,7 @@ export function PriceTicker() {
       {tick.ask != null ? (
         <>
           <span className="text-ink-400">Bid</span>
-          <span className="text-[#2f9bff]">{num(tick.ask, digits)}</span>
+          <span className="text-info">{num(tick.ask, digits)}</span>
           <span className="text-ink-400">Ask · {spread!.toFixed(0)} pts</span>
         </>
       ) : <span className="text-ink-400">spot · no bid/ask</span>}
@@ -71,7 +72,7 @@ export function StatusBar() {
   const hours = useFeed((s) => s.hours);
   const marketOpen = hours ? hours.open : goldMarketLikelyOpen(now);
   return (
-    <div className="flex h-7 shrink-0 items-center gap-3 overflow-x-auto border-t border-ink-700 bg-ink-900 px-2 text-[11px] text-ink-400">
+    <div className="flex h-8 shrink-0 items-center gap-3 overflow-x-auto border-t border-white/[0.06] bg-ink-900 px-2 text-[11px] text-ink-400">
       <div className="hidden min-w-0 max-w-[45%] shrink md:block"><FeedBadge /></div>
       <div className="shrink-0 md:hidden"><FeedBadge compact /></div>
       {lastUpdate && <span className="shrink-0">updated {fmtTime(lastUpdate / 1000, tz, true)}</span>}
@@ -84,9 +85,11 @@ export function StatusBar() {
           </span>
         ))}
         <span className="font-mono text-ink-200">{fmtTime(now, tz, true)}</span>
-        <select className="rounded bg-ink-800 px-1 py-0.5 text-ink-200 outline-none" value={tz} onChange={(e) => set({ timezone: e.target.value })} aria-label="Chart timezone">
-          {TIMEZONES.map((z) => <option key={z.id} value={z.id}>{z.label}</option>)}
-        </select>
+        <div className="w-[150px]">
+          <Select size="sm" value={tz} onChange={(v) => set({ timezone: v })} label="Chart timezone" title="Chart timezone"
+            className="[&&]:!h-6 [&&]:!min-h-[24px] [&&]:!rounded-md [&&]:!px-2 [&&]:!py-0 [&&]:!text-[11px] [&&]:!text-ink-200"
+            options={TIMEZONES.map((z) => ({ value: z.id, label: z.label }))} />
+        </div>
       </div>
     </div>
   );

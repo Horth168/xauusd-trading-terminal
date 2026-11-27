@@ -1,4 +1,4 @@
-import { Field } from '../../components/ui';
+import { Checkbox, Field, Select, SwitchRow } from '../../components/ui';
 import { useAiConfigLoaded } from '../client';
 import { BUILTIN_AI_STRATEGIES } from '../strategies';
 import { useScripts } from '../../indicators/registry';
@@ -15,13 +15,13 @@ export function AiSettingsPanel() {
   const per = (k: keyof AiConfig['periods'], v: string) => save({ periods: { ...cfg.periods, [k]: Math.max(1, Math.round(Number(v))) } });
   const strat = (id: string, enabled: boolean) => save({ strategies: { ...cfg.strategies, [id]: { enabled } } });
   return (
-    <section className="card space-y-4 p-4">
+    <section className="card space-y-5 p-4 md:p-5">
       <div>
         <h2 className="font-semibold text-ink-100">AI analyst</h2>
-        <p className="text-xs text-ink-400">Rules used for every analysis, signal, notification and AI backtest. Saved to your account and picked up by the scanner automatically.</p>
+        <p className="mt-0.5 text-xs leading-relaxed text-ink-400">Rules used for every analysis, signal, notification and AI backtest. Saved to your account and picked up by the scanner automatically.</p>
       </div>
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-        <Field label="Entry timeframe"><select className="input" value={cfg.entryTf} onChange={(e) => save({ entryTf: e.target.value as AiConfig['entryTf'] })}><option value="M1">M1</option><option value="M5">M5</option><option value="M15">M15</option></select></Field>
+        <Field label="Entry timeframe"><Select<AiConfig['entryTf']> label="Entry timeframe" value={cfg.entryTf} onChange={(v) => save({ entryTf: v })} options={[{ value: 'M1', label: 'M1', hint: '1 minute' }, { value: 'M5', label: 'M5', hint: '5 minutes' }, { value: 'M15', label: 'M15', hint: '15 minutes' }]} /></Field>
         <Field label="Minimum confidence score" hint="0–100 rule checklist, not a probability"><input type="number" className="input" min={40} max={100} value={cfg.minScore} onChange={(e) => num('minScore', e.target.value)} /></Field>
         <Field label="Minimum risk : reward"><input type="number" step={0.5} min={1} className="input" value={cfg.minRR} onChange={(e) => num('minRR', e.target.value)} /></Field>
         <Field label="ATR stop multiplier"><input type="number" step={0.1} min={0.5} className="input" value={cfg.atrSlMult} onChange={(e) => num('atrSlMult', e.target.value)} /></Field>
@@ -35,44 +35,47 @@ export function AiSettingsPanel() {
         <span className="label">Multi-timeframe roles</span>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           {MTF_ROLES.filter((r) => r.key !== 'entry').map((r) => (
-            <label key={r.key} className="block"><span className="mb-0.5 block text-[11px] text-ink-400">{r.label}</span>
-              <select className="input py-1.5" value={cfg.mtf[r.key]} onChange={(e) => save({ mtf: { ...cfg.mtf, [r.key]: e.target.value as AnalysisTf } })}>{TFS.map((tf) => <option key={tf} value={tf}>{tf}</option>)}</select>
-            </label>
+            <div key={r.key} className="min-w-0"><span className="mb-1 block break-words text-[11px] leading-snug text-ink-400">{r.label}</span>
+              <Select<AnalysisTf> label={r.label} value={cfg.mtf[r.key]} onChange={(v) => save({ mtf: { ...cfg.mtf, [r.key]: v } })} options={TFS.map((tf) => ({ value: tf, label: tf }))} />
+            </div>
           ))}
         </div>
-        <p className="mt-1 text-[11px] text-ink-400">Default: D1 overall direction → H4 major structure → H1 trading bias → M15 setup → entry timeframe ({cfg.entryTf}).</p>
+        <p className="mt-1.5 text-[11px] leading-relaxed text-ink-400">Default: D1 overall direction → H4 major structure → H1 trading bias → M15 setup → entry timeframe ({cfg.entryTf}).</p>
       </div>
       <div>
         <span className="label">Indicator periods</span>
         <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
           {(['emaFast', 'emaSlow', 'stochK', 'stochSmooth', 'stochD', 'cci', 'atr', 'rsi', 'adx'] as const).map((k) => (
-            <label key={k} className="block"><span className="mb-0.5 block text-[11px] text-ink-400">{k}</span><input type="number" min={1} className="input py-1.5" value={cfg.periods[k]} onChange={(e) => per(k, e.target.value)} /></label>
+            <label key={k} className="block min-w-0"><span className="mb-1 block truncate text-[11px] text-ink-400" title={k}>{k}</span><input type="number" inputMode="numeric" min={1} className="input py-1.5 font-mono" value={cfg.periods[k]} onChange={(e) => per(k, e.target.value)} /></label>
           ))}
         </div>
       </div>
       <div>
         <span className="label">Strategies</span>
-        <div className="space-y-1.5">
+        <div className="space-y-2">
           {[...BUILTIN_AI_STRATEGIES.map((s) => ({ id: s.id, name: s.name, d: s.description })), ...scripts.map((s) => ({ id: `custom:${s.id}`, name: `${s.name} (my script)`, d: 'Custom XTS strategy' }))].map((s) => {
             const on = cfg.strategies[s.id]?.enabled ?? !s.id.startsWith('custom:');
             return (
-              <label key={s.id} className="flex cursor-pointer items-start gap-3 rounded-xl bg-white/[0.03] p-3">
-                <input type="checkbox" className="mt-0.5 h-4 w-4 accent-gold-500" checked={on} onChange={(e) => strat(s.id, e.target.checked)} />
-                <span><span className="block text-sm text-ink-100">{s.name}</span><span className="block text-xs text-ink-400">{s.d}</span></span>
-              </label>
+              <Checkbox key={s.id} checked={on} onChange={(v) => strat(s.id, v)} label={<span className="block break-words text-ink-100">{s.name}</span>} hint={<span className="break-words">{s.d}</span>}
+                className={`rounded-xl border px-3 py-3 transition-colors duration-200 hover:bg-white/[0.05] ${on ? 'border-gold-500/25 bg-gold-500/[0.05]' : 'border-white/[0.05] bg-white/[0.03]'}`} />
             );
           })}
         </div>
       </div>
-      <div className="grid grid-cols-3 gap-2">
-        {(['asia', 'london', 'newyork'] as const).map((k) => (
-          <label key={k} className="flex items-center gap-2 rounded-xl bg-white/[0.03] p-2.5 text-sm text-ink-200"><input type="checkbox" className="accent-gold-500" checked={cfg.sessions[k]} onChange={(e) => save({ sessions: { ...cfg.sessions, [k]: e.target.checked } })} />{k === 'newyork' ? 'New York' : k[0].toUpperCase() + k.slice(1)}</label>
-        ))}
+      <div>
+        <span className="label">Sessions</span>
+        <div className="grid grid-cols-1 gap-2 min-[400px]:grid-cols-3">
+          {(['asia', 'london', 'newyork'] as const).map((k) => (
+            <Checkbox key={k} checked={cfg.sessions[k]} onChange={(v) => save({ sessions: { ...cfg.sessions, [k]: v } })} label={k === 'newyork' ? 'New York' : k[0].toUpperCase() + k.slice(1)}
+              className={`items-center rounded-xl border px-3 transition-colors duration-200 hover:bg-white/[0.05] ${cfg.sessions[k] ? 'border-gold-500/25 bg-gold-500/[0.05]' : 'border-white/[0.05] bg-white/[0.03]'}`} />
+          ))}
+        </div>
       </div>
       <Field label="AI explanation model" hint="Rule-based answers always work. A model adds natural-language explanations (needs ANTHROPIC_API_KEY on Vercel).">
-        <select className="input" value={cfg.ai.provider} onChange={(e) => save({ ai: { ...cfg.ai, provider: e.target.value as AiConfig['ai']['provider'] } })}><option value="none">Rule-based only</option><option value="anthropic">Anthropic Claude</option></select>
+        <Select<AiConfig['ai']['provider']> label="AI explanation model" value={cfg.ai.provider} onChange={(v) => save({ ai: { ...cfg.ai, provider: v } })}
+          options={[{ value: 'none', label: 'Rule-based only', hint: 'Deterministic explanations, always available' }, { value: 'anthropic', label: 'Anthropic Claude', hint: 'Natural-language explanations' }]} />
       </Field>
-      <label className="flex items-center gap-2 text-sm text-ink-300"><input type="checkbox" className="accent-gold-500" checked={cfg.allowFormingCandle} onChange={(e) => save({ allowFormingCandle: e.target.checked })} /> Allow signals from the still-forming candle (not recommended — can repaint)</label>
+      <div className="border-t border-white/5 pt-2"><SwitchRow checked={cfg.allowFormingCandle} onChange={(v) => save({ allowFormingCandle: v })} label="Allow signals from the still-forming candle" hint="Not recommended — the candle can repaint before it closes." /></div>
     </section>
   );
 }

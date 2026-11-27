@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, Layers } from 'lucide-react';
+import { Layers } from 'lucide-react';
+import { Switch } from '../components/ui';
 import { AI_LAYERS, useAiOverlay } from '../ai/ui/overlayStore';
 
 /** Toggle list of AI chart layers (shared by the desktop popover and the mobile sheet). */
@@ -14,21 +15,20 @@ export function AiLayersList({ large = false }: { large?: boolean }) {
         {AI_LAYERS.map((l) => {
           const on = layers[l.id];
           return (
-            <button
+            <div
               key={l.id}
-              role="switch"
-              aria-checked={on}
+              role="presentation"
               onClick={() => toggle(l.id)}
-              className={`flex w-full items-center gap-2.5 rounded-lg px-2 text-left transition-colors ${large ? 'h-11 text-sm' : 'h-8 text-xs'} ${on ? 'text-ink-100' : 'text-ink-400'} hover:bg-white/[0.05]`}
+              className={`flex w-full cursor-pointer select-none items-center gap-2.5 rounded-xl px-2 transition-colors ${large ? 'min-h-[48px] text-sm' : 'min-h-[36px] text-xs'} ${on ? 'text-ink-100' : 'text-ink-400'} hover:bg-white/[0.05] active:bg-white/[0.08]`}
             >
-              <span className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${on ? 'border-gold-400 bg-gold-400 text-obsidian' : 'border-ink-500'}`}>{on && <Check size={11} strokeWidth={3} />}</span>
-              <span className="flex-1 truncate">{l.label}</span>
-              <span className="font-mono text-[10px] text-ink-400">{l.tag}</span>
-            </button>
+              <span className="min-w-0 flex-1 leading-snug">{l.label}</span>
+              <span className="shrink-0 font-mono text-[10px] text-ink-400">{l.tag}</span>
+              <Switch size={large ? 'md' : 'sm'} checked={on} onChange={() => toggle(l.id)} label={l.label} />
+            </div>
           );
         })}
       </div>
-      <button className={`mt-1 w-full rounded-lg px-2 text-left text-ink-300 hover:bg-white/[0.05] hover:text-gold-300 ${large ? 'h-11 text-sm' : 'h-8 text-xs'}`} onClick={() => setAll(!allOn)}>
+      <button className={`mt-1 w-full rounded-xl px-2 text-left text-ink-300 transition-colors hover:bg-white/[0.05] hover:text-gold-300 active:bg-white/[0.08] ${large ? 'h-11 text-sm' : 'h-8 text-xs'}`} onClick={() => setAll(!allOn)}>
         {allOn ? 'Hide all layers' : 'Show all layers'}
       </button>
     </div>
@@ -52,7 +52,7 @@ export function AiLayersMenu() {
     <div ref={ref} className="relative shrink-0">
       <button className={`btn-icon ${open ? 'on' : ''}`} title="AI layers" aria-expanded={open} onClick={() => setOpen((o) => !o)}><Layers size={15} /></button>
       {open && (
-        <div className="animate-in absolute right-0 top-full z-50 mt-1 w-64 rounded-xl border border-white/10 bg-ink-850/95 p-1.5 shadow-pop backdrop-blur-xl">
+        <div className="animate-in absolute right-0 top-full z-50 mt-1 max-h-[70vh] w-72 max-w-[calc(100vw-16px)] overflow-y-auto overscroll-contain rounded-2xl border border-white/10 bg-ink-850/95 p-1.5 shadow-pop backdrop-blur-xl">
           <div className="flex items-center justify-between px-2 pb-1 pt-0.5">
             <span className="eyebrow">AI layers</span>
             {!visible && <span className="text-[10px] text-ink-400">overlay off</span>}

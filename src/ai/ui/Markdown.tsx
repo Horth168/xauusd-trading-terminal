@@ -105,11 +105,11 @@ function CodeBlock({ lang, text }: { lang: string; text: string }) {
     <div className="group relative my-2 overflow-hidden rounded-xl border border-white/5 bg-ink-950">
       <div className="flex items-center justify-between border-b border-white/5 px-3 py-1 text-[10.5px] uppercase tracking-wider text-ink-400">
         <span>{lang || 'code'}</span>
-        <button type="button" className="flex items-center gap-1 text-ink-400 hover:text-ink-100" onClick={() => { navigator.clipboard?.writeText(text).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }).catch(() => {}); }} aria-label="Copy code">
+        <button type="button" className="-mr-2 flex min-h-[36px] items-center gap-1 rounded-lg px-2 text-ink-400 transition-colors hover:bg-white/[0.05] hover:text-ink-100 active:scale-95" onClick={() => { navigator.clipboard?.writeText(text).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }).catch(() => {}); }} aria-label="Copy code">
           {copied ? <Check size={12} /> : <Copy size={12} />}{copied ? 'Copied' : 'Copy'}
         </button>
       </div>
-      <pre className="overflow-x-auto p-3 text-[12.5px] leading-relaxed text-ink-200"><code>{text}</code></pre>
+      <pre className="overflow-x-auto overscroll-x-contain p-3 text-[12.5px] leading-relaxed text-ink-200"><code>{text}</code></pre>
     </div>
   );
 }
@@ -123,19 +123,19 @@ export function Markdown({ text, className = '' }: { text: string; className?: s
         switch (b.t) {
           case 'h': {
             const cls = b.level <= 2 ? 'text-base font-semibold text-ink-100' : 'text-sm font-semibold text-ink-100';
-            return <div key={key} role="heading" aria-level={b.level} className={`${cls} pt-1`}>{renderInline(b.text, key)}</div>;
+            return <div key={key} role="heading" aria-level={b.level} className={`${cls} break-words pt-1`}>{renderInline(b.text, key)}</div>;
           }
-          case 'p': return <p key={key}>{renderInline(b.text, key)}</p>;
+          case 'p': return <p key={key} className="break-words [overflow-wrap:anywhere]">{renderInline(b.text, key)}</p>;
           case 'code': return <CodeBlock key={key} lang={b.lang} text={b.text} />;
           case 'hr': return <hr key={key} className="border-white/10" />;
-          case 'quote': return <blockquote key={key} className="rounded-r-xl border-l-2 border-gold-500/60 bg-gold-500/[0.05] px-3 py-2 text-ink-200">{renderInline(b.text, key)}</blockquote>;
-          case 'ul': return <ul key={key} className="space-y-1 pl-1">{b.items.map((it, j) => <li key={j} className="flex gap-2"><span className="mt-[0.55em] h-1.5 w-1.5 shrink-0 rounded-full bg-gold-500/70" /><span className="min-w-0">{renderInline(it, `${key}-${j}`)}</span></li>)}</ul>;
-          case 'ol': return <ol key={key} className="list-decimal space-y-1 pl-5 marker:text-ink-400">{b.items.map((it, j) => <li key={j}>{renderInline(it, `${key}-${j}`)}</li>)}</ol>;
+          case 'quote': return <blockquote key={key} className="break-words rounded-r-xl border-l-2 border-gold-500/60 bg-gold-500/[0.05] px-3 py-2 text-ink-200 [overflow-wrap:anywhere]">{renderInline(b.text, key)}</blockquote>;
+          case 'ul': return <ul key={key} className="space-y-1 pl-1">{b.items.map((it, j) => <li key={j} className="flex gap-2"><span className="mt-[0.55em] h-1.5 w-1.5 shrink-0 rounded-full bg-gold-500/70" /><span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">{renderInline(it, `${key}-${j}`)}</span></li>)}</ul>;
+          case 'ol': return <ol key={key} className="list-decimal space-y-1 pl-5 marker:text-ink-400">{b.items.map((it, j) => <li key={j} className="break-words [overflow-wrap:anywhere]">{renderInline(it, `${key}-${j}`)}</li>)}</ol>;
           case 'table': return (
-            <div key={key} className="-mx-1 overflow-x-auto rounded-xl border border-white/5">
-              <table className="w-full min-w-max border-collapse text-xs">
-                <thead className="bg-white/[0.04] text-ink-300"><tr>{b.head.map((h, j) => <th key={j} className="whitespace-nowrap px-2.5 py-1.5 font-semibold" style={{ textAlign: b.align[j] ?? 'left' }}>{renderInline(h, `${key}-h${j}`)}</th>)}</tr></thead>
-                <tbody>{b.rows.map((r, j) => <tr key={j} className="border-t border-white/5">{b.head.map((_, c) => <td key={c} className="whitespace-nowrap px-2.5 py-1.5 tabular-nums text-ink-200" style={{ textAlign: b.align[c] ?? 'left' }}>{renderInline(r[c] ?? '', `${key}-${j}-${c}`)}</td>)}</tr>)}</tbody>
+            <div key={key} className="max-w-full overflow-x-auto overscroll-x-contain rounded-xl border border-white/5">
+              <table className="w-full border-collapse text-xs">
+                <thead className="bg-white/[0.04] text-ink-300"><tr>{b.head.map((h, j) => <th key={j} className="min-w-[72px] max-w-[220px] px-2.5 py-1.5 align-bottom font-semibold" style={{ textAlign: b.align[j] ?? 'left' }}>{renderInline(h, `${key}-h${j}`)}</th>)}</tr></thead>
+                <tbody>{b.rows.map((r, j) => <tr key={j} className="border-t border-white/5">{b.head.map((_, c) => <td key={c} className="min-w-[72px] max-w-[220px] break-words px-2.5 py-1.5 align-top tabular-nums text-ink-200" style={{ textAlign: b.align[c] ?? 'left' }}>{renderInline(r[c] ?? '', `${key}-${j}-${c}`)}</td>)}</tr>)}</tbody>
               </table>
             </div>
           );

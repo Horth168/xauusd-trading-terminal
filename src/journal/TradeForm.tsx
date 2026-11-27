@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { ImagePlus, Loader2, Trash2, X } from 'lucide-react';
-import { Field, Modal } from '../components/ui';
+import { Button, Checkbox, Field, Modal, Select } from '../components/ui';
 import { saveDoc, uploadImage, useCollection, removeDoc } from '../lib/db';
 import { useSettings } from '../store/settings';
 import { dayKey, fromLocalInput, toLocalInput } from '../lib/time';
@@ -50,6 +50,7 @@ export function TradeForm({ trade, onClose }: { trade: Partial<JournalTrade> | n
   const [err, setErr] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [netText, setNetText] = useState<string | null>(null);
   const r = useMemo(() => resolvePnl(t), [t]);
   if (!trade) return null;
@@ -88,6 +89,11 @@ export function TradeForm({ trade, onClose }: { trade: Partial<JournalTrade> | n
     } catch (e: any) { setErr(e?.message ?? String(e)); } finally { setSaving(false); }
   };
 
+  const remove = async () => {
+    setDeleting(true); setErr(null);
+    try { await removeDoc('trades', t.id!); onClose(); } catch (e: any) { setErr(e?.message ?? String(e)); setDeleting(false); }
+  };
+
   const mistakes = (t.mistakes ?? '').split(',').map((x) => x.trim()).filter(Boolean);
   const toggleMistake = (m: string) => p({ mistakes: (mistakes.includes(m) ? mistakes.filter((x) => x !== m) : [...mistakes, m]).join(', ') });
   const rollsOver = Boolean(t.entryHm && t.exitHm && t.exitHm < t.entryHm);
@@ -97,10 +103,10 @@ export function TradeForm({ trade, onClose }: { trade: Partial<JournalTrade> | n
     <Modal open onClose={onClose} title={t.id ? 'Edit trade' : 'Record a trade'} wide
       footer={<>
         {t.id && (confirmDelete
-          ? <button className="btn-danger mr-auto" onClick={async () => { await removeDoc('trades', t.id!); onClose(); }}><Trash2 size={14} /> Tap to confirm delete</button>
-          : <button className="btn-danger mr-auto" onClick={() => setConfirmDelete(true)}><Trash2 size={14} /> Delete</button>)}
+          ? <Button variant="danger" className="mr-auto" loading={deleting} disabled={saving} onClick={remove}>{!deleting && <Trash2 size={14} />} Tap to confirm delete</Button>
+          : <button className="btn-danger mr-auto" disabled={saving} onClick={() => setConfirmDelete(true)}><Trash2 size={14} /> Delete</button>)}
         <button className="btn" onClick={onClose}>Cancel</button>
-        <button className="btn-gold" onClick={save} disabled={saving || !!uploading}>{saving ? <Loader2 size={14} className="animate-spin" /> : null} Save trade</button>
+        <Button variant="gold" onClick={save} loading={saving} disabled={!!uploading || deleting}>{saving ? 'Saving…' : 'Save trade'}</Button>
       </>}>
       <Section title="Trade">
         <Field label={`Trade date (${tz})`} className="col-span-2"><input type="date" className="input h-10" value={t.dateKey} onChange={(e) => p({ dateKey: e.target.value })} /></Field>
@@ -109,9 +115,9 @@ export function TradeForm({ trade, onClose }: { trade: Partial<JournalTrade> | n
         <Field label="Instrument"><input className="input h-10" value={t.instrument ?? ''} onChange={(e) => p({ instrument: e.target.value.toUpperCase() })} /></Field>
         <div>
           <span className="label">Direction</span>
-          <div className="flex gap-1">
-            <button type="button" className={`h-10 flex-1 rounded-lg text-sm font-semibold ${t.side === 'buy' ? 'bg-up text-obsidian' : 'bg-ink-800 text-ink-300'}`} onClick={() => p({ side: 'buy' })}>BUY</button>
-            <button type="button" className={`h-10 flex-1 rounded-lg text-sm font-semibold ${t.side === 'sell' ? 'bg-down text-white' : 'bg-ink-800 text-ink-300'}`} onClick={() => p({ side: 'sell' })}>SELL</button>
+          <div className="flex gap-1 rounded-xl border border-white/[0.06] bg-ink-900/80 p-1" role="radiogroup" aria-label="Direction">
+            <button type="button" role="radio" aria-checked={t.side === 'buy'} className={`h-10 flex-1 rounded-lg text-sm font-semibold transition-[background-color,color,transform] duration-200 active:scale-95 md:h-8 ${t.side === 'buy' ? 'bg-up text-obsidian shadow-[0_6px_16px_-8px_rgb(var(--up)/0.8)]' : 'text-ink-300 hover:bg-white/[0.05]'}`} onClick={() => p({ side: 'buy' })}>BUY</button>
+            <button type="button" role="radio" aria-checked={t.side === 'sell'} className={`h-10 flex-1 rounded-lg text-sm font-semibold transition-[background-color,color,transform] duration-200 active:scale-95 md:h-8 ${t.side === 'sell' ? 'bg-down text-white shadow-[0_6px_16px_-8px_rgb(var(--down)/0.8)]' : 'text-ink-300 hover:bg-white/[0.05]'}`} onClick={() => p({ side: 'sell' })}>SELL</button>
           </div>
         </div>
         <Num label="Entry price" value={num(t.entry)} onChange={(v) => p({ entry: n(v) })} />
@@ -124,10 +130,8 @@ export function TradeForm({ trade, onClose }: { trade: Partial<JournalTrade> | n
 
       <Section title="Result (USD)">
         <div className="col-span-2 md:col-span-4">
-          <label className="flex min-h-[40px] cursor-pointer items-center gap-2 text-sm text-ink-200">
-            <input type="checkbox" className="h-4 w-4 accent-[#D6B66D]" checked={Boolean(t.pnlOverride)} onChange={(e) => p({ pnlOverride: e.target.checked, pnl: e.target.checked ? (t.pnl ?? r.calculated ?? undefined) : t.pnl })} />
-            Use my broker's actual result (manual P&L override)
-          </label>
+          <Checkbox checked={Boolean(t.pnlOverride)} onChange={(v) => p({ pnlOverride: v, pnl: v ? (t.pnl ?? r.calculated ?? undefined) : t.pnl })}
+            label="Use my broker's actual result" hint="Manual P&L override — type the gross or net P&L your broker shows" />
         </div>
         {t.pnlOverride ? (
           <Num label="Gross P&L" hint={r.calculated != null ? <>calculated {signedUsd(r.calculated)}</> : 'before costs'} value={num(t.pnl)} onChange={(v) => p({ pnl: n(v) })} />
@@ -152,9 +156,8 @@ export function TradeForm({ trade, onClose }: { trade: Partial<JournalTrade> | n
         )}
         <Field label="Total costs"><div className="input flex h-10 items-center font-mono text-ink-300">{signedUsd(round2(r.fees))}</div></Field>
         <Field label="Trade result">
-          <select className="input h-10" value={t.result ?? ''} onChange={(e) => p({ result: (e.target.value || undefined) as JournalTrade['result'] })}>
-            <option value="">Auto (from net P&L)</option><option value="win">Win</option><option value="loss">Loss</option><option value="breakeven">Break-even</option>
-          </select>
+          <Select<'' | NonNullable<JournalTrade['result']>> label="Trade result" value={t.result ?? ''} onChange={(v) => p({ result: v || undefined })}
+            options={[{ value: '', label: 'Auto', hint: 'from net P&L' }, { value: 'win', label: 'Win' }, { value: 'loss', label: 'Loss' }, { value: 'breakeven', label: 'Break-even' }]} />
         </Field>
       </Section>
 
@@ -168,13 +171,13 @@ export function TradeForm({ trade, onClose }: { trade: Partial<JournalTrade> | n
           <datalist id="tf-list">{TIMEFRAMES.map((x) => <option key={x} value={x} />)}</datalist>
         </Field>
         <Field label="Emotional state">
-          <select className="input h-10" value={t.emotion ?? 'neutral'} onChange={(e) => p({ emotion: e.target.value as Emotion })}>{EMOTIONS.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}</select>
+          <Select<Emotion> label="Emotional state" value={t.emotion ?? 'neutral'} onChange={(v) => p({ emotion: v })} options={EMOTIONS.map((x) => ({ value: x.id, label: x.label }))} />
         </Field>
         <div className="col-span-2 md:col-span-4">
           <span className="label">Mistakes</span>
           <div className="mb-2 flex flex-wrap gap-1.5">
             {MISTAKE_TAGS.map((m) => (
-              <button key={m} type="button" onClick={() => toggleMistake(m)} className={`min-h-[36px] rounded-full border px-3 text-xs ${mistakes.includes(m) ? 'border-down/50 bg-down/15 text-down' : 'border-white/10 text-ink-300'}`}>{m}</button>
+              <button key={m} type="button" aria-pressed={mistakes.includes(m)} onClick={() => toggleMistake(m)} className={`min-h-[40px] rounded-full border px-3.5 text-xs transition-[background-color,border-color,color,transform] duration-200 active:scale-95 md:min-h-[34px] ${mistakes.includes(m) ? 'border-down/50 bg-down/15 text-down' : 'border-white/10 text-ink-300 hover:border-white/20 hover:bg-white/[0.04]'}`}>{m}</button>
             ))}
           </div>
           <input className="input h-10" value={t.mistakes ?? ''} onChange={(e) => p({ mistakes: e.target.value })} placeholder="Comma-separated, or pick above" />
@@ -192,7 +195,7 @@ export function TradeForm({ trade, onClose }: { trade: Partial<JournalTrade> | n
           )}
         </div>
       </Section>
-      {err && <p className="mt-3 text-sm text-down">{err}</p>}
+      {err && <p className="animate-in mt-3 break-words rounded-xl bg-down/10 px-3 py-2 text-sm text-down">{err}</p>}
     </Modal>
   );
 }
@@ -221,12 +224,12 @@ function ShotGroup({ label, urls, busy, onAdd, onRemove }: { label: string; urls
       <div className="flex flex-wrap gap-2">
         {urls.map((u, i) => (
           <div key={i} className="relative">
-            <a href={u} target="_blank" rel="noreferrer"><img src={u} alt={`${label} ${i + 1}`} className="h-20 w-28 rounded-lg border border-ink-700 object-cover" /></a>
-            <button type="button" aria-label="Remove screenshot" className="absolute -right-2 -top-2 flex h-7 w-7 items-center justify-center rounded-full bg-down text-white shadow" onClick={() => onRemove(i)}><X size={13} /></button>
+            <a href={u} target="_blank" rel="noreferrer" className="block overflow-hidden rounded-lg transition-transform duration-200 hover:scale-[1.03] active:scale-95"><img src={u} alt={`${label} ${i + 1}`} className="h-20 w-28 rounded-lg border border-ink-700 object-cover" /></a>
+            <button type="button" aria-label="Remove screenshot" className="absolute -right-2 -top-2 flex h-7 w-7 items-center justify-center rounded-full bg-down text-white shadow transition-transform active:scale-90" onClick={() => onRemove(i)}><X size={13} /></button>
           </div>
         ))}
         {onAdd && (
-          <label className="flex h-20 w-28 cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-ink-500 text-xs text-ink-400 hover:border-gold-500 hover:text-gold-300">
+          <label className={`flex h-20 w-28 cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-ink-500 text-xs text-ink-400 transition-[border-color,color,background-color,transform] duration-200 hover:border-gold-500 hover:bg-gold-500/[0.04] hover:text-gold-300 active:scale-95 ${busy ? 'pointer-events-none opacity-70' : ''}`} aria-busy={busy || undefined}>
             {busy ? <Loader2 size={16} className="animate-spin" /> : <ImagePlus size={16} />} {busy ? 'Uploading…' : 'Add image'}
             <input type="file" accept="image/*" multiple className="hidden" onChange={(e) => { onAdd(e.target.files); e.target.value = ''; }} />
           </label>

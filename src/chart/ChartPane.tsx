@@ -6,6 +6,7 @@ import {
   type DeepPartial, type ChartOptions,
 } from 'lightweight-charts';
 import { ChevronsLeft, ChevronsRight, CloudOff, Eye, EyeOff, Info, Loader2, Pause, Play, RefreshCw, Settings2, X } from 'lucide-react';
+import { Button, Select } from '../components/ui';
 import { feed, useFeed } from '../market/feed';
 import { upsertBar } from '../market/aggregate';
 import { bucketStart, getTimeframe } from '../market/timeframes';
@@ -610,14 +611,14 @@ export function ChartPane({ index, active, onActivate, onEditIndicator, register
         {aiVisible && aiReport && (
           <div className="pointer-events-auto flex items-center gap-1.5 text-ink-300">
             <span className={`rounded px-1 text-[10px] font-semibold ${aiReport.decision === 'BUY' ? 'bg-up/15 text-up' : aiReport.decision === 'SELL' ? 'bg-down/15 text-down' : 'bg-white/[0.06] text-ink-200'}`}>AI {aiReport.decision}</span>
-            <span className="truncate text-ink-300">{aiReport.strategyName ? `${aiReport.strategyName} · ` : ''}score {aiReport.score.total}</span>
-            <button className="hover:text-down" title="Hide AI overlay" aria-label="Hide AI overlay" onClick={() => useAiOverlay.getState().setVisible(false)}><X size={12} /></button>
+            <span className="min-w-0 truncate text-ink-300" title={`${aiReport.strategyName ? `${aiReport.strategyName} · ` : ''}score ${aiReport.score.total}`}>{aiReport.strategyName ? `${aiReport.strategyName} · ` : ''}score {aiReport.score.total}</span>
+            <button className="shrink-0 hover:text-down" title="Hide AI overlay" aria-label="Hide AI overlay" onClick={() => useAiOverlay.getState().setVisible(false)}><X size={12} /></button>
           </div>
         )}
         {marks.trades.length > 0 && (
           <div className="pointer-events-auto flex items-center gap-1.5 text-ink-300">
-            <span className="text-gold-300">Backtest: {marks.label} ({marks.trades.length} trades)</span>
-            <button className="hover:text-down" aria-label="Clear backtest marks" onClick={() => useChartMarks.getState().clear()}><X size={12} /></button>
+            <span className="min-w-0 break-words text-gold-300">Backtest: {marks.label} ({marks.trades.length} trades)</span>
+            <button className="shrink-0 hover:text-down" aria-label="Clear backtest marks" onClick={() => useChartMarks.getState().clear()}><X size={12} /></button>
           </div>
         )}
       </div>
@@ -629,7 +630,7 @@ export function ChartPane({ index, active, onActivate, onEditIndicator, register
       )}
       {!loading && (quoteOnly || error || empty) && (
         <div className="absolute inset-0 z-20 flex items-center justify-center p-6 text-center">
-          <div className="max-w-sm rounded-2xl border border-white/[0.08] bg-ink-850/95 p-5 text-sm text-ink-200 shadow-pop">
+          <div className="page-in max-w-sm rounded-2xl border border-white/[0.08] bg-ink-850/95 p-5 text-sm leading-relaxed text-ink-200 shadow-pop">
             <CloudOff size={22} className="mx-auto mb-2 text-ink-400" />
             {quoteOnly ? (
               <>
@@ -642,13 +643,13 @@ export function ChartPane({ index, active, onActivate, onEditIndicator, register
                 <p className="mb-1 font-semibold text-down">Chart data unavailable</p>
                 <p className="text-ink-300">{error}</p>
                 <p className="mt-2 text-xs text-ink-400">No candles are shown rather than simulated ones.</p>
-                {source && <button className="btn mt-3 h-10" onClick={() => setRetry((x) => x + 1)}><RefreshCw size={14} /> Retry</button>}
+                {source && <Button className="mt-3" loading={loading} onClick={() => setRetry((x) => x + 1)}>{!loading && <RefreshCw size={14} />} Retry</Button>}
               </>
             ) : (
               <>
                 <p className="mb-1 font-semibold text-ink-100">No candles for {tf.label}</p>
                 <p className="text-ink-300">{providerLabel(source)} returned no history for this timeframe.</p>
-                <button className="btn mt-3 h-10" onClick={() => setRetry((x) => x + 1)}><RefreshCw size={14} /> Retry</button>
+                <Button className="mt-3" loading={loading} onClick={() => setRetry((x) => x + 1)}>{!loading && <RefreshCw size={14} />} Retry</Button>
               </>
             )}
           </div>
@@ -657,8 +658,8 @@ export function ChartPane({ index, active, onActivate, onEditIndicator, register
 
       {replay.mode === 'pick' && (
         <div className="animate-in absolute inset-x-3 top-12 z-30 mx-auto flex max-w-sm items-center gap-3 rounded-2xl bg-gold-500 px-4 py-3 text-sm font-medium text-obsidian shadow-2xl">
-          <span className="flex-1">Tap the candle where replay should start</span>
-          <button className="rounded-lg bg-ink-950/15 px-3 py-1.5 text-xs font-semibold" onClick={() => setReplay((r) => ({ ...r, mode: 'off' }))}>Cancel</button>
+          <span className="min-w-0 flex-1 leading-snug">Tap the candle where replay should start</span>
+          <button className="h-10 shrink-0 rounded-xl bg-ink-950/15 px-3 text-xs font-semibold transition-transform active:scale-95 md:h-8" onClick={() => setReplay((r) => ({ ...r, mode: 'off' }))}>Cancel</button>
         </div>
       )}
       {replay.mode === 'on' && (
@@ -693,13 +694,13 @@ function ReplayBar(p: { playing: boolean; speed: number; label: string; canBack:
         <button className="flex h-10 w-12 shrink-0 items-center justify-center rounded-xl bg-gold-500 text-obsidian transition-all active:scale-95" onClick={p.onTogglePlay} title={p.playing ? 'Pause' : 'Play'}>{p.playing ? <Pause size={18} /> : <Play size={18} />}</button>
         <button className={btn} disabled={!p.canForward} onClick={() => p.onStep(step)} title={`Forward ${step} candles`}>{step}<ChevronsRight size={18} /></button>
         <div className="ml-auto flex items-center gap-1">
-          <select className="h-10 rounded-xl bg-white/[0.06] px-2 text-xs text-ink-200 outline-none" value={p.speed} onChange={(e) => p.onSpeed(Number(e.target.value))} title="Play speed">
-            {[0.5, 1, 2, 4, 10].map((s) => <option key={s} value={s} className="bg-ink-850">{s}x</option>)}
-          </select>
+          <div className="w-[74px]">
+            <Select<number> size="sm" value={p.speed} onChange={p.onSpeed} label="Play speed" title="Play speed" options={[0.5, 1, 2, 4, 10].map((s) => ({ value: s, label: `${s}x` }))} />
+          </div>
           <button className="flex h-10 w-10 items-center justify-center rounded-xl text-down transition-all hover:bg-down/10 active:scale-95" title="Exit replay" onClick={p.onExit}><X size={18} /></button>
         </div>
       </div>
-      <div className="mt-2 flex items-center gap-1.5">
+      <div className="mt-2 flex flex-wrap items-center gap-1.5">
         <span className="shrink-0 text-[11px] text-ink-400">Step</span>
         {STEP_PRESETS.map((n) => (
           <button key={n} onClick={() => { setCustom(false); choose(n); }} className={`h-7 min-w-[34px] rounded-lg px-2 text-xs font-medium transition-colors ${step === n && !custom ? 'bg-gold-500/20 text-gold-300' : 'bg-white/[0.04] text-ink-300'}`}>{n}</button>
@@ -707,7 +708,7 @@ function ReplayBar(p: { playing: boolean; speed: number; label: string; canBack:
         {custom || !STEP_PRESETS.includes(step)
           ? <input autoFocus={custom} type="number" inputMode="numeric" min={1} max={1000} className="h-7 w-16 rounded-lg bg-white/[0.06] px-2 text-center text-xs text-gold-300 outline-none ring-1 ring-gold-500/40" value={step} onChange={(e) => choose(Number(e.target.value))} />
           : <button onClick={() => setCustom(true)} className="h-7 rounded-lg bg-white/[0.04] px-2 text-xs text-ink-300">Custom</button>}
-        <span className="ml-auto truncate font-mono text-[11px] text-ink-400">{p.label}</span>
+        <span className="ml-auto min-w-0 truncate font-mono text-[11px] text-ink-400" title={p.label}>{p.label}</span>
       </div>
     </div>
   );

@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { BarChart3, CalendarDays, ChevronRight, Download, FileUp, Image as ImageIcon, Landmark, Plus, Search, SlidersHorizontal, X } from 'lucide-react';
-import { Empty, Modal, PageHeader, Stat } from '../components/ui';
+import { Button, Empty, Modal, PageHeader, Select, Skeleton, Stat } from '../components/ui';
 import { EquityChart } from '../components/charts';
 import { useCollection } from '../lib/db';
 import { useSettings } from '../store/settings';
@@ -63,12 +63,12 @@ export default function JourneyPage() {
     <div className="mx-auto max-w-7xl">
       <PageHeader title="My Trading Journey" subtitle="Trades you executed and recorded yourself — deposits and withdrawals are tracked separately"
         actions={<>
-          <button className="btn h-10 sm:h-9" onClick={() => setImportOpen(true)}><FileUp size={14} /> Import</button>
-          <button className="btn h-10 sm:h-9" onClick={doExport} disabled={!filtered.length}><Download size={14} /> Export</button>
-          <button className="btn-gold h-10 sm:h-9" onClick={() => setEditing({})}><Plus size={14} /> Record trade</button>
+          <button className="btn h-11 md:h-9" onClick={() => setImportOpen(true)}><FileUp size={14} /> Import</button>
+          <button className="btn h-11 md:h-9" onClick={doExport} disabled={!filtered.length}><Download size={14} /> Export</button>
+          <button className="btn-gold h-11 md:h-9" onClick={() => setEditing({})}><Plus size={14} /> Record trade</button>
         </>} />
 
-      <div className="mb-4 grid grid-cols-3 gap-2">
+      <div className="stagger mb-4 grid grid-cols-3 gap-2">
         <QuickLink to="/calendar" icon={<CalendarDays size={16} />} title="P&L Calendar" sub="Daily results" />
         <QuickLink to="/analytics" icon={<BarChart3 size={16} />} title="Performance" sub="Analytics" />
         <QuickLink to="/cashflow" icon={<Landmark size={16} />} title="Funds" sub="Deposits & balance" />
@@ -76,7 +76,7 @@ export default function JourneyPage() {
 
       <div className="mb-4"><PeriodPicker value={period} onChange={setPeriod} custom={custom} onCustom={setCustom} tz={tz} /></div>
 
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+      <div className="stagger grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
         <Stat label="Net trading P&L" value={signedUsd(s.netPnl)} tone={s.netPnl > 0 ? 'up' : s.netPnl < 0 ? 'down' : null} sub="profits − losses − costs" />
         <Stat label="Win rate" value={s.totalTrades ? pct(s.winRate) : '—'} sub={`${s.wins} W · ${s.losses} L · ${s.breakeven} BE`} />
         <Stat label="Trades" value={s.totalTrades} sub={`${num(s.lots)} lots`} />
@@ -87,14 +87,14 @@ export default function JourneyPage() {
       {activeFilters > 0 && <p className="mt-2 text-[11px] text-ink-400">Stats reflect the active filters.</p>}
 
       <div className="mt-4 grid gap-4 lg:grid-cols-3">
-        <div className="card min-w-0 p-3 lg:col-span-2">
+        <div className="card min-w-0 p-4 md:p-5 lg:col-span-2">
           <div className="mb-2 flex items-center justify-between gap-2">
             <h3 className="text-sm font-semibold text-ink-100">Cumulative net P&L (this view)</h3>
             <Link to="/analytics" className="flex min-h-[40px] items-center gap-0.5 text-xs text-gold-300">More charts <ChevronRight size={13} /></Link>
           </div>
           {curve.length ? <EquityChart data={curve} showBalance={false} height={200} /> : <p className="py-14 text-center text-sm text-ink-400">No trades in this view.</p>}
         </div>
-        <div className="card space-y-2 p-3 text-sm">
+        <div className="card min-w-0 space-y-2 p-4 text-sm md:p-5">
           <h3 className="font-semibold text-ink-100">Account (all time)</h3>
           <Row l="Net trading P&L" v={signedUsd(account.netTradingPnl)} cls={pnlClass(account.netTradingPnl)} />
           <Row l="Net cash contribution" v={usd(account.netContribution)} />
@@ -113,22 +113,25 @@ export default function JourneyPage() {
           <h3 className="text-sm font-semibold text-ink-100">Trades ({filtered.length})</h3>
           <div className="relative order-last w-full sm:order-none sm:ml-auto sm:w-56">
             <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-400" />
-            <input className="input h-10 pl-8 sm:h-9" placeholder="Search notes, strategy, mistakes…" value={q} onChange={(e) => setQ(e.target.value)} />
+            <input className="input h-11 pl-8 md:h-9" placeholder="Search notes, strategy, mistakes…" value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
-          <button className={`btn ml-auto h-10 sm:ml-0 sm:h-9 ${activeFilters ? 'border-gold-500/60 text-gold-300' : ''}`} onClick={() => setShowFilters((v) => !v)}>
+          <button className={`btn ml-auto h-11 sm:ml-0 md:h-9 ${activeFilters ? 'border-gold-500/60 text-gold-300' : ''}`} onClick={() => setShowFilters((v) => !v)}>
             <SlidersHorizontal size={14} /> Filters{activeFilters ? ` (${activeFilters})` : ''}
           </button>
         </div>
         {showFilters && (
           <div className="grid grid-cols-2 gap-2 border-t border-white/5 p-3 sm:grid-cols-4">
-            <select className="input h-10" aria-label="Strategy" value={stratFilter} onChange={(e) => setStratFilter(e.target.value)}><option value="">All strategies</option>{strategies.map((x) => <option key={x}>{x}</option>)}</select>
-            <select className="input h-10" aria-label="Direction" value={sideFilter} onChange={(e) => setSideFilter(e.target.value as SideF)}><option value="">Buy & sell</option><option value="buy">Buy only</option><option value="sell">Sell only</option></select>
-            <select className="input h-10" aria-label="Result" value={resultFilter} onChange={(e) => setResultFilter(e.target.value as ResultF)}><option value="">All results</option><option value="win">Wins</option><option value="loss">Losses</option><option value="breakeven">Break-even</option></select>
-            <button className="btn h-10" onClick={clearFilters} disabled={!activeFilters}><X size={14} /> Clear</button>
+            <Select<string> label="Strategy" title="Filter by strategy" value={stratFilter} onChange={setStratFilter}
+              options={[{ value: '', label: 'All strategies' }, ...strategies.map((x) => ({ value: x, label: x }))]} />
+            <Select<SideF> label="Direction" title="Filter by direction" value={sideFilter} onChange={setSideFilter}
+              options={[{ value: '', label: 'Buy & sell' }, { value: 'buy', label: 'Buy only' }, { value: 'sell', label: 'Sell only' }]} />
+            <Select<ResultF> label="Result" title="Filter by result" value={resultFilter} onChange={setResultFilter}
+              options={[{ value: '', label: 'All results' }, { value: 'win', label: 'Wins' }, { value: 'loss', label: 'Losses' }, { value: 'breakeven', label: 'Break-even' }]} />
+            <button className="btn h-11 md:h-9" onClick={clearFilters} disabled={!activeFilters}><X size={14} /> Clear</button>
           </div>
         )}
-        {trades.loading ? <p className="p-6 text-center text-sm text-ink-400">Loading…</p> : trades.error ? <p className="p-6 text-center text-sm text-down">{trades.error}</p> : !filtered.length ? (
-          <div className="p-4"><Empty>{inPeriod.length ? 'No trades match these filters.' : <>No trades in this period. <button className="min-h-[40px] text-gold-300 hover:underline" onClick={() => setEditing({})}>Record a trade</button> or import a CSV.</>}</Empty></div>
+        {trades.loading ? <div className="space-y-2 p-4" aria-busy="true">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-14 rounded-xl" />)}</div> : trades.error ? <p className="p-6 text-center text-sm text-down">{trades.error}</p> : !filtered.length ? (
+          <div className="p-4"><Empty>{inPeriod.length ? <>No trades match these filters.<button className="btn mt-1 h-11 md:h-9" onClick={clearFilters}><X size={14} /> Clear filters</button></> : <>No trades in this period yet.<span className="mt-1 flex flex-wrap justify-center gap-2"><button className="btn-gold h-11 md:h-9" onClick={() => setEditing({})}><Plus size={14} /> Record a trade</button><button className="btn h-11 md:h-9" onClick={() => setImportOpen(true)}><FileUp size={14} /> Import CSV</button></span></>}</Empty></div>
         ) : (
           <>
             {/* Phone: tappable cards */}
@@ -136,7 +139,7 @@ export default function JourneyPage() {
               {filtered.map((t) => <TradeCard key={t.id} t={t} tz={tz} onClick={() => setEditing(t)} />)}
             </div>
             {/* Desktop: table scrolls inside its own container */}
-            <div className="hidden max-h-[620px] overflow-auto md:block">
+            <div className="hidden max-h-[620px] overflow-auto overscroll-x-contain md:block">
               <table className="table-x text-xs">
                 <thead><tr><th>Closed</th><th>Symbol</th><th>Side</th><th>Lots</th><th>Entry</th><th>Exit</th><th>SL</th><th>TP</th><th>Gross</th><th>Costs</th><th>Net</th><th>R</th><th>Strategy</th><th>TF</th><th>Emotion</th><th /></tr></thead>
                 <tbody>
@@ -152,7 +155,7 @@ export default function JourneyPage() {
                         <td className="num text-ink-400">{usd(t.fees || 0)}</td>
                         <td className={`num font-semibold ${pnlClass(netOf(t))}`}>{signedUsd(netOf(t))}</td>
                         <td className={`num ${r == null ? 'text-ink-500' : pnlClass(r)}`}>{r == null ? '—' : `${r.toFixed(2)}R`}</td>
-                        <td className="max-w-[140px] truncate">{t.strategy}</td><td className="text-ink-400">{t.timeframe}</td>
+                        <td className="max-w-[160px] truncate" title={t.strategy}>{t.strategy}</td><td className="text-ink-400">{t.timeframe}</td>
                         <td>{EMOTIONS.find((e) => e.id === t.emotion)?.label}</td>
                         <td className="whitespace-nowrap">
                           {(t.screenshots?.length || t.screenshotsBefore?.length || t.screenshotsAfter?.length) ? <ImageIcon size={13} className="inline text-ink-400" /> : null}
@@ -179,15 +182,15 @@ function TradeCard({ t, tz, onClick }: { t: JournalTrade; tz: string; onClick: (
   const r = realizedR(t);
   const shots = (t.screenshots?.length ?? 0) + (t.screenshotsBefore?.length ?? 0) + (t.screenshotsAfter?.length ?? 0);
   return (
-    <button className="flex w-full items-center gap-3 px-4 py-3 text-left transition-colors active:bg-white/[0.03]" onClick={onClick}>
+    <button className="flex w-full items-center gap-3 px-4 py-3 text-left transition-[background-color,transform] duration-150 hover:bg-white/[0.04] active:scale-[0.99] active:bg-white/[0.06]" onClick={onClick}>
       <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-[10px] font-bold ${t.side === 'buy' ? 'bg-up/15 text-up' : 'bg-down/15 text-down'}`}>{t.side === 'buy' ? 'BUY' : 'SELL'}</span>
       <span className="min-w-0 flex-1">
-        <span className="flex items-center gap-1 truncate text-sm font-medium text-ink-100">
-          <span className="truncate">{t.instrument} · {t.lots} lot{t.strategy ? ` · ${t.strategy}` : ''}</span>
-          {shots > 0 && <ImageIcon size={12} className="shrink-0 text-ink-400" />}<SourceBadge t={t} />
+        <span className="flex min-w-0 items-start gap-1 text-sm font-medium leading-snug text-ink-100">
+          <span className="min-w-0 break-words">{t.instrument} · {t.lots} lot{t.strategy ? ` · ${t.strategy}` : ''}</span>
+          {shots > 0 && <ImageIcon size={12} className="mt-1 shrink-0 text-ink-400" />}<SourceBadge t={t} />
         </span>
-        <span className="block truncate text-xs text-ink-400">{fmtDateTime(t.date, tz)} · {num(t.entry)} → {num(t.exit)}{t.timeframe ? ` · ${t.timeframe}` : ''}</span>
-        {t.mistakes && <span className="mt-0.5 block truncate text-[11px] text-down/80">{t.mistakes}</span>}
+        <span className="block break-words text-xs leading-snug text-ink-400">{fmtDateTime(t.date, tz)} · {num(t.entry)} → {num(t.exit)}{t.timeframe ? ` · ${t.timeframe}` : ''}</span>
+        {t.mistakes && <span className="mt-0.5 line-clamp-2 break-words text-[11px] leading-snug text-down/80">{t.mistakes}</span>}
       </span>
       <span className="shrink-0 text-right">
         <span className={`block text-sm font-semibold tabular-nums ${pnlClass(net)}`}>{signedUsd(net)}</span>
@@ -205,18 +208,18 @@ function SourceBadge({ t }: { t: JournalTrade }) {
 
 function QuickLink({ to, icon, title, sub }: { to: string; icon: ReactNode; title: string; sub: string }) {
   return (
-    <Link to={to} className="card-quiet flex min-h-[56px] min-w-0 items-center gap-2 p-2.5 transition-colors hover:border-gold-500/40 sm:p-3">
+    <Link to={to} className="card-quiet card-link flex min-h-[56px] min-w-0 items-center gap-2 p-2.5 hover:border-gold-500/40 hover:bg-white/[0.04] active:scale-[0.98] sm:p-3">
       <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-gold-500/10 text-gold-300">{icon}</span>
       <span className="min-w-0">
-        <span className="block truncate text-xs font-semibold text-ink-100 sm:text-sm">{title}</span>
-        <span className="hidden truncate text-[11px] text-ink-400 sm:block">{sub}</span>
+        <span className="block break-words text-xs font-semibold leading-tight text-ink-100 sm:text-sm">{title}</span>
+        <span className="hidden break-words text-[11px] text-ink-400 sm:block">{sub}</span>
       </span>
     </Link>
   );
 }
 
 function Row({ l, v, cls = '' }: { l: string; v: string; cls?: string }) {
-  return <div className="flex justify-between gap-2 text-xs"><span className="min-w-0 truncate text-ink-400">{l}</span><span className={`num shrink-0 ${cls}`}>{v}</span></div>;
+  return <div className="flex justify-between gap-2 text-xs"><span className="min-w-0 break-words text-ink-400">{l}</span><span className={`num shrink-0 ${cls}`}>{v}</span></div>;
 }
 
 function ImportDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -246,7 +249,7 @@ function ImportDialog({ open, onClose }: { open: boolean; onClose: () => void })
           <li>Importing the same file twice creates duplicates.</li>
         </ul>
         <input ref={fileRef} type="file" accept=".csv,text/csv" className="hidden" onChange={(e) => runCsv(e.target.files?.[0])} />
-        <button className="btn h-10" disabled={busy} onClick={() => fileRef.current?.click()}><FileUp size={14} /> {busy ? 'Importing…' : 'Choose CSV file'}</button>
+        <Button variant="gold" className="h-11 md:h-9" loading={busy} onClick={() => fileRef.current?.click()}>{!busy && <FileUp size={14} />} {busy ? 'Importing…' : 'Choose CSV file'}</Button>
         {msg && <p className="rounded-lg bg-ink-800 p-2 text-xs text-ink-200">{msg}</p>}
       </div>
     </Modal>

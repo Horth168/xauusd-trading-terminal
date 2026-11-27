@@ -44,21 +44,21 @@ export function TradeReplay({ bars, trades, tz, onInspect }: { bars: Bar[] | nul
   const plotW = W - padR;
 
   return (
-    <div className="card p-3">
-      <div className="mb-2 flex flex-wrap items-center gap-2">
+    <div className="card min-w-0 p-3 md:p-4">
+      <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1">
         <h3 className="text-sm font-semibold text-ink-100">Trade replay</h3>
-        <span className="text-[11px] text-ink-400">real candles around each trade · signal on close, fill next open</span>
-        <div className="ml-auto flex items-center gap-1">
+        <span className="text-[11px] leading-snug text-ink-400">real candles around each trade · signal on close, fill next open</span>
+        <div className="ml-auto flex flex-wrap items-center gap-1">
           <button className="btn-icon" aria-label="Previous trade" onClick={() => setK((x) => Math.max(0, x - 1))} disabled={k === 0}><ChevronLeft size={16} /></button>
-          <button className="btn-icon" aria-label={playing ? 'Pause' : 'Play'} onClick={() => setPlaying((p) => !p)}>{playing ? <Pause size={15} /> : <Play size={15} />}</button>
+          <button className={`btn-icon ${playing ? 'on' : ''}`} aria-label={playing ? 'Pause' : 'Play'} onClick={() => setPlaying((p) => !p)}>{playing ? <Pause size={15} /> : <Play size={15} />}</button>
           <button className="btn-icon" aria-label="Next trade" onClick={() => setK((x) => Math.min(trades.length - 1, x + 1))} disabled={k >= trades.length - 1}><ChevronRight size={16} /></button>
-          <span className="num w-20 text-center text-xs text-ink-300">{k + 1} / {trades.length}</span>
-          {onInspect && t && <button className="btn h-8 px-2 text-xs" onClick={() => onInspect(t)}><Eye size={13} /> Main chart</button>}
+          <span className="num min-w-[64px] px-1 text-center text-xs text-ink-300">{k + 1} / {trades.length}</span>
+          {onInspect && t && <button className="btn h-10 px-3 text-xs md:h-8 md:px-2" onClick={() => onInspect(t)}><Eye size={13} /> Main chart</button>}
         </div>
       </div>
       <input type="range" min={0} max={trades.length - 1} value={k} onChange={(e) => { setPlaying(false); setK(Number(e.target.value)); }} className="mb-2 w-full accent-gold-500" aria-label="Trade" />
       {t && (
-        <div className="mb-2 flex flex-wrap gap-x-4 gap-y-1 text-xs">
+        <div className="mb-2 flex flex-wrap gap-x-4 gap-y-1 text-xs leading-snug [&>span]:min-w-0 [&>span]:break-words">
           <span className={t.side === 'long' ? 'font-semibold text-up' : 'font-semibold text-down'}>#{t.id} {t.side.toUpperCase()}</span>
           <span className="text-ink-400">Entry <b className="num text-ink-100">{num(t.entryPrice)}</b> · {fmtDateTime(t.entryTime, tz)}</span>
           <span className="text-ink-400">Exit <b className="num text-ink-100">{num(t.exitPrice)}</b> · {fmtDateTime(t.exitTime, tz)} ({t.fills.map((f) => f.reason).join('+') || t.exitReason})</span>
@@ -68,9 +68,9 @@ export function TradeReplay({ bars, trades, tz, onInspect }: { bars: Bar[] | nul
         </div>
       )}
       {!view ? (
-        <p className="rounded-lg bg-ink-900 p-4 text-xs text-ink-400">Candles are not in memory for this result (loaded from history). Run the backtest again to replay trades on the chart, or use “Main chart”.</p>
+        <p className="rounded-xl bg-ink-900 p-4 text-xs leading-relaxed text-ink-400">Candles are not in memory for this result (loaded from history). Run the backtest again to replay trades on the chart, or use “Main chart”.</p>
       ) : (
-        <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full rounded-lg bg-ink-900" role="img" aria-label={`Trade ${t.id} replay`}>
+        <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full rounded-xl bg-ink-900" role="img" aria-label={`Trade ${t.id} replay`}>
           {(() => {
             const n = view.slice.length;
             const cw = plotW / Math.max(n, 1);

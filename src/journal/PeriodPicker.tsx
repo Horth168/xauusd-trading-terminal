@@ -15,10 +15,10 @@ export function PeriodPicker({ value, onChange, custom, onCustom, tz, periods }:
     <div className="flex min-w-0 flex-wrap items-center gap-2">
       <div className="min-w-0 max-w-full"><Segmented value={value} onChange={onChange} options={opts} /></div>
       {value === 'custom' && (
-        <div className="flex w-full items-center gap-2 text-xs sm:w-auto">
+        <div className="animate-in flex w-full items-center gap-2 text-xs sm:w-auto">
           <input type="date" aria-label="From date" className="input h-10 min-w-0 flex-1 sm:w-40" value={toLocalInput(custom.from, tz).slice(0, 10)}
             onChange={(e) => e.target.value && onCustom({ ...custom, from: fromLocalInput(`${e.target.value}T00:00`, tz) })} />
-          <span className="text-ink-400">→</span>
+          <span className="shrink-0 text-ink-400" aria-hidden>→</span>
           <input type="date" aria-label="To date" className="input h-10 min-w-0 flex-1 sm:w-40" value={toLocalInput(custom.to - 1, tz).slice(0, 10)}
             onChange={(e) => e.target.value && onCustom({ ...custom, to: fromLocalInput(`${e.target.value}T00:00`, tz) + 86400 })} />
         </div>
