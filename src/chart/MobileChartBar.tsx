@@ -2,22 +2,26 @@ import { useState, type ComponentType, type ReactNode } from 'react';
 import { dialog } from '../components/dialogs';
 import type { LucideIcon, LucideProps } from 'lucide-react';
 import {
-  Camera, Eye, EyeOff, FlaskConical, Layers, Lock, LockOpen, Magnet, Maximize, Minimize, MoreHorizontal, PencilRuler, Pin, Redo2, Rewind, Save,
-  SlidersHorizontal, Sparkles, Trash2, Undo2, X,
+  Camera, ChevronUp, Eye, EyeOff, FlaskConical, Layers, Lock, LockOpen, Magnet, Maximize, Minimize, MoreVertical, PencilRuler, Pin, Redo2, Rewind, Save,
+  Settings, SlidersHorizontal, Sparkles, Trash2, Undo2, X,
 } from 'lucide-react';
 import { Modal } from '../components/ui';
 import { TOOLS, TOOL_MAP, useDrawings, type ToolSpec } from './drawings/model';
 import { ICONS } from './DrawingToolbar';
 import { AiLayersList } from './AiLayersMenu';
+import { ChartSettingsSheet, SymbolSheet, TimeframeSheet, tfLabel } from './ChartSheets';
 import { useSettings, type ChartType } from '../store/settings';
 
 type Icon = LucideIcon | ComponentType<LucideProps>;
 
 interface Props {
+  tf: string;
+  onTf: (id: string) => void;
   chartTypes: { id: ChartType; label: string; icon: Icon }[];
   chartType: ChartType;
   onChartType: (t: ChartType) => void;
   onIndicators: () => void;
+  indicatorCount: number;
   onReplay: () => void;
   onScreenshot: () => void;
   onLayouts: () => void;
@@ -30,11 +34,13 @@ interface Props {
 
 const GROUPS: ToolSpec['group'][] = ['Lines', 'Fibonacci', 'Shapes', 'Trading'];
 
-function BarButton({ icon: I, label, onClick, active, pulse }: { icon: Icon; label: string; onClick: () => void; active?: boolean; pulse?: boolean }) {
+/** 44px icon button with press feedback and an optional badge. */
+function IconBtn({ icon: I, label, onClick, active, badge, pulse }: { icon: Icon; label: string; onClick: () => void; active?: boolean; badge?: number; pulse?: boolean }) {
   return (
-    <button onClick={onClick} aria-pressed={active} className={`flex min-h-[48px] min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-xl py-1.5 transition-all active:scale-95 active:bg-white/5 ${active ? 'text-gold-300' : 'text-ink-200'}`}>
-      <I size={21} strokeWidth={1.8} className={pulse ? 'animate-pulse' : ''} />
-      <span className="max-w-full truncate text-[11px] font-medium">{label}</span>
+    <button onClick={onClick} aria-label={label} title={label} aria-pressed={active}
+      className={`relative flex h-11 min-w-[36px] flex-1 items-center justify-center rounded-xl transition-all duration-150 active:scale-90 active:bg-white/[0.07] ${active ? 'text-gold-300' : 'text-ink-200'}`}>
+      <I size={22} strokeWidth={1.8} className={pulse ? 'animate-pulse' : ''} />
+      {badge != null && badge > 0 && <span className="absolute right-0.5 top-1 min-w-[16px] rounded-full bg-gold-400 px-1 text-center text-[10px] font-bold leading-4 text-obsidian">{badge}</span>}
     </button>
   );
 }
@@ -52,7 +58,10 @@ function SectionTitle({ children }: { children: ReactNode }) {
   return <h3 className="mb-2 mt-4 text-[11px] font-semibold uppercase tracking-wider text-ink-400 first:mt-0">{children}</h3>;
 }
 
-/** Phone-only chart controls: a compact 5-button bar; advanced tools live in bottom sheets (≥ 40px touch targets). */
+/**
+ * Phone chart toolbar (above the app tab bar): symbol, current timeframe (large, gold underline), then indicators,
+ * drawing tools, chart type, more and settings. Everything advanced opens in a bottom sheet; 44px touch targets.
+ */
 export function MobileChartBar(p: Props) {
   const tool = useDrawings((s) => s.tool);
   const setTool = useDrawings((s) => s.setTool);
@@ -66,19 +75,19 @@ export function MobileChartBar(p: Props) {
   const magnet = useSettings((s) => s.magnet);
   const drawingsVisible = useSettings((s) => s.drawingsVisible);
   const set = useSettings((s) => s.set);
-  const [sheet, setSheet] = useState<'draw' | 'type' | 'more' | 'ai' | null>(null);
+  const [sheet, setSheet] = useState<'draw' | 'type' | 'more' | 'ai' | 'tf' | 'symbol' | 'settings' | null>(null);
   const close = () => setSheet(null);
   const TypeIcon = p.chartTypes.find((t) => t.id === p.chartType)?.icon ?? Rewind;
   const allLocked = items.length > 0 && items.every((d) => d.locked);
   const active = tool !== 'cursor' ? TOOL_MAP.get(tool) : null;
-  const barCls = `flex shrink-0 border-t border-white/[0.06] bg-ink-900 ${p.fullscreen ? 'pb-safe' : ''}`;
+  const barCls = 'flex shrink-0 border-t border-white/[0.06] bg-ink-950';
 
   return (
     <>
       {active ? (
         // While a drawing tool is selected: clear instructions + big Done button.
         <div className={barCls}>
-          <div className="flex min-h-[60px] w-full items-center gap-3 px-4 py-2">
+          <div className="flex min-h-[56px] w-full items-center gap-3 px-4 py-1.5">
             {(() => { const I = ICONS[active.id]; return <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gold-500/15 text-gold-300"><I size={20} /></span>; })()}
             <div className="min-w-0 flex-1">
               <div className="break-words text-sm font-semibold leading-snug text-ink-100">{active.label}</div>
@@ -89,15 +98,31 @@ export function MobileChartBar(p: Props) {
         </div>
       ) : (
         <div className={barCls}>
-          <div className="flex h-[60px] w-full items-stretch gap-1 px-2">
-            <BarButton icon={PencilRuler} label="Draw" onClick={() => setSheet('draw')} />
-            <BarButton icon={FlaskConical} label="Indicators" onClick={p.onIndicators} />
-            <BarButton icon={TypeIcon} label="Type" onClick={() => setSheet('type')} />
-            <BarButton icon={Sparkles} label="AI" onClick={() => setSheet('ai')} active={p.aiActive} pulse={p.aiBusy} />
-            <BarButton icon={MoreHorizontal} label="More" onClick={() => setSheet('more')} />
+          <div className="flex h-[52px] w-full min-w-0 items-center gap-0.5 px-1.5">
+            <button onClick={() => setSheet('symbol')} aria-label="Instrument: XAUUSD spot"
+              className="flex h-11 shrink-0 items-center gap-0.5 rounded-xl pl-2 pr-1.5 text-[13.5px] font-semibold tracking-wide text-ink-100 transition-all duration-150 active:scale-95 active:bg-white/[0.07]">
+              XAUUSD<ChevronUp size={15} className="text-ink-400" />
+            </button>
+            <button onClick={() => setSheet('tf')} aria-label={`Timeframe ${tfLabel(p.tf)} — change`}
+              className="relative flex h-11 min-w-[48px] shrink-0 items-center justify-center rounded-xl px-2 transition-all duration-150 active:scale-95 active:bg-white/[0.07]">
+              <span className="font-mono text-[17px] font-semibold leading-none text-ink-100">{tfLabel(p.tf)}</span>
+              <span aria-hidden className="absolute inset-x-2.5 bottom-1 h-[2.5px] rounded-full bg-gold-400" />
+            </button>
+            <span aria-hidden className="mx-1 h-5 w-px shrink-0 bg-white/[0.08]" />
+            <div className="flex min-w-0 flex-1 items-center">
+              <IconBtn icon={FlaskConical} label="Indicators" onClick={p.onIndicators} badge={p.indicatorCount} />
+              <IconBtn icon={PencilRuler} label="Drawing tools" onClick={() => setSheet('draw')} />
+              <IconBtn icon={TypeIcon} label="Chart type" onClick={() => setSheet('type')} />
+              <IconBtn icon={MoreVertical} label="More" onClick={() => setSheet('more')} active={p.aiActive} pulse={p.aiBusy} />
+              <IconBtn icon={Settings} label="Chart settings" onClick={() => setSheet('settings')} />
+            </div>
           </div>
         </div>
       )}
+
+      <TimeframeSheet open={sheet === 'tf'} onClose={close} value={p.tf} onPick={p.onTf} />
+      <SymbolSheet open={sheet === 'symbol'} onClose={close} />
+      <ChartSettingsSheet open={sheet === 'settings'} onClose={close} />
 
       <Modal open={sheet === 'draw'} onClose={close} title="Drawing tools">
         {GROUPS.map((g) => (
@@ -138,6 +163,7 @@ export function MobileChartBar(p: Props) {
             </button>
           ))}
         </div>
+        <p className="mt-3 text-[11.5px] leading-snug text-ink-400">Compare is not available: AUREX charts a single instrument (spot XAU/USD).</p>
       </Modal>
 
       <Modal open={sheet === 'ai'} onClose={close} title="AI analysis on chart">
@@ -150,17 +176,20 @@ export function MobileChartBar(p: Props) {
         <p className="mt-3 text-[11px] leading-snug text-ink-400">Analysis only — AUREX never places trades.</p>
       </Modal>
 
-      <Modal open={sheet === 'more'} onClose={close} title="Tools">
+      <Modal open={sheet === 'more'} onClose={close} title="More">
         <div className="grid grid-cols-4 gap-2">
-          <Tile icon={Undo2} label="Undo" onClick={undo} tone={canUndo ? '' : 'opacity-30'} />
-          <Tile icon={Redo2} label="Redo" onClick={redo} tone={canRedo ? '' : 'opacity-30'} />
+          <Tile icon={Sparkles} label={p.aiActive ? 'AI overlay on' : 'AI layers'} active={p.aiActive} onClick={() => setSheet('ai')} />
+          {p.onFullscreen && <Tile icon={p.fullscreen ? Minimize : Maximize} label={p.fullscreen ? 'Exit full' : 'Full screen'} active={p.fullscreen} onClick={() => { close(); p.onFullscreen?.(); }} />}
           <Tile icon={Camera} label="Screenshot" onClick={() => { close(); p.onScreenshot(); }} />
           <Tile icon={Save} label="Layouts" onClick={() => { close(); p.onLayouts(); }} />
           <Tile icon={Rewind} label="Replay" onClick={() => { close(); p.onReplay(); }} />
-          {p.onFullscreen && <Tile icon={p.fullscreen ? Minimize : Maximize} label={p.fullscreen ? 'Exit full' : 'Full screen'} active={p.fullscreen} onClick={() => { close(); p.onFullscreen?.(); }} />}
+          <Tile icon={Undo2} label="Undo" onClick={undo} tone={canUndo ? '' : 'opacity-30'} />
+          <Tile icon={Redo2} label="Redo" onClick={redo} tone={canRedo ? '' : 'opacity-30'} />
+          <Tile icon={Settings} label="Settings" onClick={() => setSheet('settings')} />
         </div>
         <button onClick={async () => { if (items.length && await dialog.confirm({ title: 'Delete all drawings?', message: `All ${items.length} drawings on this chart will be removed. You can undo this.`, danger: true, confirmLabel: 'Delete all' })) { commit([]); close(); } }}
-          className="btn-danger mt-3 h-12 w-full rounded-2xl font-semibold">
+          disabled={!items.length}
+          className="btn-danger mt-3 h-12 w-full rounded-2xl font-semibold disabled:opacity-40">
           <Trash2 size={17} /> Delete all drawings ({items.length})
         </button>
         <button onClick={close} className="btn-ghost mt-2 h-12 w-full rounded-2xl bg-white/[0.04]"><X size={16} /> Close</button>

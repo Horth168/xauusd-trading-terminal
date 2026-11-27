@@ -1,8 +1,14 @@
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 
-export default defineConfig({
+// Dev only: AUREX_API_PROXY=https://<deployment> in a git-ignored .env.<mode> file lets `vite dev` use a deployed
+// /api (real candles) without running `vercel dev`. Never used in production builds.
+export default defineConfig(({ mode }) => ({
+  server: (() => {
+    const target = loadEnv(mode, process.cwd(), '').AUREX_API_PROXY;
+    return target ? { proxy: { '/api': { target, changeOrigin: true, secure: true } } } : {};
+  })(),
   plugins: [
     react(),
     VitePWA({
@@ -10,9 +16,9 @@ export default defineConfig({
       includeAssets: ['favicon.ico', 'favicon.svg', 'apple-touch-icon-180x180.png', 'icon.svg', 'brand/*.svg', 'push-sw.js'],
       manifest: {
         id: '/',
-        name: 'AUREX — AI Gold Analytics',
+        name: 'AUREX â€” AI Gold Analytics',
         short_name: 'AUREX',
-        description: 'XAU/USD analysis, AI signals, backtesting and a private trading journal. Analysis only — never places trades.',
+        description: 'XAU/USD analysis, AI signals, backtesting and a private trading journal. Analysis only â€” never places trades.',
         theme_color: '#090B0F',
         background_color: '#090B0F',
         categories: ['finance', 'productivity'],
@@ -58,4 +64,4 @@ export default defineConfig({
     },
   },
   test: { environment: 'node' },
-} as any);
+}) as any);

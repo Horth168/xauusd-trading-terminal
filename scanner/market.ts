@@ -20,18 +20,25 @@ export type ScannerProvider = 'twelvedata' | 'pyth';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-export function marketClient(opts: { provider: ScannerProvider; tdKey?: string; pythKey?: string; assumedSpread: number; entryTf: () => AnalysisTf }) {
+/** Serializable candle cache so a stateless (serverless) scan can resume without re-downloading everything. */
+export interface CandleCache { bars: Partial<Record<AnalysisTf, Bar[]>>; fetchedAt: Partial<Record<AnalysisTf, number>> }
+
+export function marketClient(opts: { provider: ScannerProvider; tdKey?: string; pythKey?: string; assumedSpread: number; entryTf: () => AnalysisTf; initial?: CandleCache; perMinute?: number }) {
   const cache = new Map<AnalysisTf, Bar[]>();
   const fetchedAt = new Map<AnalysisTf, number>();
   const stamps: number[] = [];
   let lastPriceAt = 0;
+  for (const [tf, b] of Object.entries(opts.initial?.bars ?? {}) as [AnalysisTf, Bar[]][]) if (b?.length) cache.set(tf, b);
+  for (const [tf, t] of Object.entries(opts.initial?.fetchedAt ?? {}) as [AnalysisTf, number][]) if (t) fetchedAt.set(tf, t);
+  // a restored cache still knows when the entry-TF price was last fetched (price age stays truthful)
+  lastPriceAt = ((fetchedAt.get(opts.entryTf()) ?? fetchedAt.get('M5') ?? 0) * 1000) || 0;
 
   async function budget() {
     // stay at ≤ 4 requests/minute so the web app keeps its share of the free plan
     for (;;) {
       const now = Date.now();
       while (stamps.length && now - stamps[0] > 60_000) stamps.shift();
-      if (stamps.length < 4) { stamps.push(now); return; }
+      if (stamps.length < (opts.perMinute ?? 4)) { stamps.push(now); return; }
       await sleep(60_000 - (now - stamps[0]) + 100);
     }
   }
@@ -117,5 +124,10 @@ export function marketClient(opts: { provider: ScannerProvider; tdKey?: string; 
     return hours.open;
   }
 
-  return { loadCandles, loadMarket, marketOpen };
+  /** Plain-object copy of the cache for persistence (Firestore). */
+  function snapshot(): CandleCache {
+    return { bars: Object.fromEntries(cache), fetchedAt: Object.fromEntries(fetchedAt) };
+  }
+
+  return { loadCandles, loadMarket, marketOpen, snapshot };
 }

@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AreaSeries, BarSeries, CandlestickSeries, ColorType, CrosshairMode, HistogramSeries, LineSeries, LineStyle, LineType,
-  createChart, createSeriesMarkers,
-  type IChartApi, type IPriceLine, type ISeriesApi, type ISeriesMarkersPluginApi, type LineWidth, type SeriesMarker, type SeriesType, type Time, type UTCTimestamp,
+  AreaSeries, BarSeries, CandlestickSeries, ColorType, CrosshairMode, HistogramSeries, LineSeries, LineStyle, LineType, PriceScaleMode,
+  createChart, createSeriesMarkers, createTextWatermark,
+  type IChartApi, type IPriceLine, type ISeriesApi, type ISeriesMarkersPluginApi, type ITextWatermarkPluginApi, type LineWidth, type SeriesMarker, type SeriesType, type Time, type UTCTimestamp,
   type DeepPartial, type ChartOptions,
 } from 'lightweight-charts';
-import { ChevronsLeft, ChevronsRight, CloudOff, Eye, EyeOff, Info, Loader2, Pause, Play, RefreshCw, Settings2, X } from 'lucide-react';
+import { ChevronsLeft, ChevronsRight, CloudOff, Loader2, Pause, Play, RefreshCw, X } from 'lucide-react';
 import { Button, Select } from '../components/ui';
 import { feed, useFeed } from '../market/feed';
 import { upsertBar } from '../market/aggregate';
@@ -25,12 +25,19 @@ import { useAiOverlay } from '../ai/ui/overlayStore';
 import { addOverlayLines, overlayMarkers } from '../ai/ui/overlayMarks';
 import { AiZones } from '../ai/ui/AiZones';
 import type { AiColors } from '../ai/ui/overlayMarks';
-import { token, useResolvedTheme } from '../store/theme';
+import { useResolvedTheme } from '../store/theme';
+import { chartColors, type ChartColors } from './chartTheme';
+import { useChartPrefs, type PriceScaleModeId } from './chartPrefs';
+import { ChartLegend } from './ChartLegend';
+import { LastPriceTag } from './LastPriceTag';
+import { sessionTint } from './sessions';
 import { providerLabel } from '../market/providers/labels';
 
 interface Props {
   index: number;
   active: boolean;
+  /** draw the gold 'active pane' ring (multi-chart layouts only) */
+  highlight?: boolean;
   onActivate: () => void;
   onEditIndicator: (chartIndex: number, uid: string) => void;
   registerApi?: (api: PaneApi | null) => void;
@@ -41,46 +48,36 @@ export interface PaneApi {
   startReplay: () => void;
 }
 
-/**
- * Theme token as a comma-separated rgba() string. lightweight-charts' colour parser expects the classic syntax,
- * so the space-separated `rgb(r g b / a)` returned by token() is converted.
- */
-function tok(name: string, alpha = 1): string {
-  const m = /rgb\((\d+)\s+(\d+)\s+(\d+)/.exec(token(name));
-  return m ? `rgba(${m[1]}, ${m[2]}, ${m[3]}, ${alpha})` : alpha === 1 ? '#888888' : `rgba(136, 136, 136, ${alpha})`;
-}
-
-/** Chart colours resolved from the theme's CSS variables (re-read whenever the theme changes). */
-function chartColors() {
-  return {
-    bg: tok('ink-950'), text: tok('ink-300'), grid: tok('contrast', 0.045), border: tok('contrast', 0.08),
-    cross: tok('ink-400'), crossLabel: tok('ink-700'), up: tok('up'), down: tok('down'),
-    gold: tok('gold-400'), goldTop: tok('gold-400', 0.28), goldBottom: tok('gold-400', 0), info: tok('info'),
-    alert: '#E59A4F', fg: tok('ink-100'), sep: tok('contrast', 0.06), sepHover: tok('contrast', 0.12),
-  };
-}
-type ChartColors = ReturnType<typeof chartColors>;
-
 const aiColors = (c: ChartColors): AiColors => ({ up: c.up, down: c.down, gold: c.gold, info: c.info, liquidity: '#B58CE0', choch: '#B58CE0', sweep: '#E59A4F' });
 
-function chartThemeOptions(c: ChartColors): DeepPartial<ChartOptions> {
+function chartThemeOptions(c: ChartColors, grid = true): DeepPartial<ChartOptions> {
+  const label = { labelBackgroundColor: c.crossLabel, color: c.cross, style: LineStyle.Dashed, width: 1 as LineWidth };
   return {
     layout: { background: { type: ColorType.Solid, color: c.bg }, textColor: c.text, panes: { separatorColor: c.sep, separatorHoverColor: c.sepHover } },
-    grid: { vertLines: { color: c.grid }, horzLines: { color: c.grid } },
-    crosshair: { vertLine: { color: c.cross, labelBackgroundColor: c.crossLabel }, horzLine: { color: c.cross, labelBackgroundColor: c.crossLabel } },
-    rightPriceScale: { borderColor: c.border },
-    timeScale: { borderColor: c.border },
+    grid: { vertLines: { color: c.grid, visible: grid }, horzLines: { color: c.grid, visible: grid } },
+    crosshair: { vertLine: label, horzLine: label },
+    rightPriceScale: { borderColor: c.border, borderVisible: false },
+    timeScale: { borderColor: c.border, borderVisible: false },
   };
 }
 
-/** Options applied to the main price series for the current theme + chart type (live price line in gold). */
+/**
+ * Options applied to the main price series for the current theme + chart type. The built-in last-value label is
+ * hidden (LastPriceTag draws a label with the candle countdown instead); the dotted price line stays and is
+ * recoloured green/red by LastPriceTag.
+ */
 function mainSeriesOptions(type: string, c: ChartColors) {
-  const live = { priceLineVisible: true, priceLineColor: c.gold, priceLineStyle: LineStyle.Dashed, priceLineWidth: 1 as LineWidth, lastValueVisible: true };
+  const live = { priceLineVisible: true, priceLineStyle: LineStyle.Dotted, priceLineWidth: 1 as LineWidth, lastValueVisible: false };
   if (type === 'line') return { ...live, color: c.gold };
   if (type === 'area') return { ...live, lineColor: c.gold, topColor: c.goldTop, bottomColor: c.goldBottom };
-  if (type === 'bars') return { ...live, upColor: c.up, downColor: c.down };
+  if (type === 'bars') return { ...live, upColor: c.up, downColor: c.down, thinBars: false };
   return { ...live, upColor: c.up, downColor: c.down, wickUpColor: c.up, wickDownColor: c.down, borderVisible: false };
 }
+
+const SCALE_MODE: Record<PriceScaleModeId, PriceScaleMode> = { normal: PriceScaleMode.Normal, log: PriceScaleMode.Logarithmic, percent: PriceScaleMode.Percentage };
+/** Magnet to the full OHLC for candle-like charts, to the close for line / area. */
+const crosshairMode = (magnet: boolean, type: string) => (!magnet ? CrosshairMode.Normal : type === 'line' || type === 'area' ? CrosshairMode.Magnet : CrosshairMode.MagnetOHLC);
+const watermarkSize = (w: number) => (w < 420 ? 30 : w < 900 ? 44 : 56);
 
 const withAlpha = (color: string, hexAlpha: string) => (/^#[0-9a-f]{6}$/i.test(color) ? color + hexAlpha : color);
 const asWidth = (w: number | undefined): LineWidth => Math.max(1, Math.min(4, Math.round(w ?? 2))) as LineWidth;
@@ -93,21 +90,30 @@ interface IndRender {
 
 const t = (x: number) => x as UTCTimestamp;
 
-export function ChartPane({ index, active, onActivate, onEditIndicator, registerApi }: Props) {
+export function ChartPane({ index, active, highlight = false, onActivate, onEditIndicator, registerApi }: Props) {
   const cfg = useSettings((s) => s.charts[index]);
   const tz = useSettings((s) => s.timezone);
   const contractSize = useSettings((s) => s.contractSize);
   const updateChart = useSettings((s) => s.updateChart);
-  const { generation, source } = useFeed((s) => ({ generation: s.generation, source: s.source }));
+  const generation = useFeed((s) => s.generation);
+  const source = useFeed((s) => s.source);
   const digits = useFeed((s) => s.symbol.digits);
   const scripts = useScripts((s) => s.scripts);
   const alerts = useAlerts((s) => s.alerts);
   const marks = useChartMarks();
   const aiVisible = useAiOverlay((s) => s.visible);
   const aiOverlay = useAiOverlay((s) => s.overlay);
-  const aiReport = useAiOverlay((s) => s.report);
   const aiLayers = useAiOverlay((s) => s.layers);
   const theme = useResolvedTheme((s) => s.theme);
+  const showSessions = useChartPrefs((s) => s.sessionShading);
+  const crosshairMagnet = useChartPrefs((s) => s.crosshairMagnet);
+  const priceScaleMode = useChartPrefs((s) => s.priceScaleMode);
+  const showCountdown = useChartPrefs((s) => s.showCountdown);
+  const showWatermark = useChartPrefs((s) => s.showWatermark);
+  const showGrid = useChartPrefs((s) => s.showGrid);
+  const showVolume = useChartPrefs((s) => s.showVolume);
+  const extrasRef = useRef({ showSessions, showVolume });
+  extrasRef.current = { showSessions, showVolume };
   const [initialColors] = useState(chartColors);
   const colorsRef = useRef<ChartColors>(initialColors);
 
@@ -115,6 +121,9 @@ export function ChartPane({ index, active, onActivate, onEditIndicator, register
   const chartRef = useRef<IChartApi | null>(null);
   const mainRef = useRef<ISeriesApi<SeriesType> | null>(null);
   const markersRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
+  const volRef = useRef<ISeriesApi<'Histogram'> | null>(null);
+  const sessRef = useRef<ISeriesApi<'Histogram'> | null>(null);
+  const watermarkRef = useRef<ITextWatermarkPluginApi<Time> | null>(null);
   const barsRef = useRef<Bar[]>([]);
   const indRef = useRef(new Map<string, IndRender>());
   const outputsRef = useRef(new Map<string, IndicatorOutput>());
@@ -126,7 +135,6 @@ export function ChartPane({ index, active, onActivate, onEditIndicator, register
   const [error, setError] = useState<string | null>(null);
   const [empty, setEmpty] = useState(false);
   const [retry, setRetry] = useState(0);
-  const [legendIdx, setLegendIdx] = useState<number | null>(null);
   const [indErrors, setIndErrors] = useState<Record<string, string>>({});
   const [, bump] = useState(0);
 
@@ -136,6 +144,8 @@ export function ChartPane({ index, active, onActivate, onEditIndicator, register
   replayRef.current = replay;
 
   const tf = useMemo(() => getTimeframe(cfg.tf), [cfg.tf]);
+  const tfRef = useRef(tf);
+  tfRef.current = tf;
   const isHA = cfg.chartType === 'heikin' || cfg.indicators.some((i) => i.type === 'heikin' && i.visible);
 
   const displayBars = useCallback((): Bar[] => {
@@ -143,29 +153,34 @@ export function ChartPane({ index, active, onActivate, onEditIndicator, register
     const b = barsRef.current;
     return r.mode === 'on' ? b.slice(0, r.cursor + 1) : b;
   }, []);
+  const lastBar = useCallback((): Bar | undefined => {
+    const r = replayRef.current;
+    const b = barsRef.current;
+    return r.mode === 'on' ? b[Math.min(r.cursor, b.length - 1)] : b[b.length - 1];
+  }, []);
 
   // ---------- chart lifecycle ----------
   useEffect(() => {
     const el = containerRef.current!;
     const c = chartColors();
     colorsRef.current = c;
-    const themed = chartThemeOptions(c);
+    const prefs = useChartPrefs.getState();
+    const themed = chartThemeOptions(c, prefs.showGrid);
     const chart = createChart(el, {
       ...themed,
       autoSize: true,
       layout: { ...themed.layout, fontSize: 11, fontFamily: "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace", attributionLogo: false },
-      crosshair: { ...themed.crosshair, mode: CrosshairMode.Normal },
-      rightPriceScale: { ...themed.rightPriceScale, scaleMargins: { top: 0.08, bottom: 0.08 } },
-      timeScale: { ...themed.timeScale, timeVisible: true, secondsVisible: false, rightOffset: 8, barSpacing: 7, minBarSpacing: 0.5 },
-      kineticScroll: { touch: true, mouse: false },
-      handleScale: { axisPressedMouseMove: true, mouseWheel: true, pinch: true },
+      crosshair: { ...themed.crosshair, mode: crosshairMode(prefs.crosshairMagnet, useSettings.getState().charts[index]?.chartType ?? 'candles') },
+      rightPriceScale: { ...themed.rightPriceScale, mode: SCALE_MODE[prefs.priceScaleMode], minimumWidth: 66, entireTextOnly: true, scaleMargins: { top: 0.1, bottom: 0.08 } },
+      timeScale: { ...themed.timeScale, timeVisible: true, secondsVisible: false, rightOffset: 8, barSpacing: 8, minBarSpacing: 0.5 },
+      // Kinetic (momentum) scrolling on touch and mouse; pinch / wheel zoom; double-click an axis to reset it.
+      kineticScroll: { touch: true, mouse: true },
+      handleScale: { axisPressedMouseMove: true, axisDoubleClickReset: true, mouseWheel: true, pinch: true },
       handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
     });
     chartRef.current = chart;
-    chart.subscribeCrosshairMove((p) => {
-      if (p.logical == null || p.time == null) { setLegendIdx(null); return; }
-      setLegendIdx(Math.round(p.logical as number));
-    });
+    // Faint centred watermark behind the candles (text / colour / size applied by an effect below).
+    watermarkRef.current = createTextWatermark(chart.panes()[0], { visible: false, horzAlign: 'center', vertAlign: 'center', lines: [] });
     chart.subscribeClick((p) => {
       const r = replayRef.current;
       if (r.mode === 'pick' && p.logical != null) {
@@ -180,6 +195,10 @@ export function ChartPane({ index, active, onActivate, onEditIndicator, register
       chart.remove();
       mainRef.current = null;
       markersRef.current = null;
+      volRef.current = null;
+      sessRef.current = null;
+      watermarkRef.current = null;
+      if (indTimer.current) { clearTimeout(indTimer.current); indTimer.current = null; }
       indRef.current.clear();
       setChartReady(null);
     };
@@ -194,7 +213,7 @@ export function ChartPane({ index, active, onActivate, onEditIndicator, register
           const s = time as number;
           if (type === 0) return new Intl.DateTimeFormat('en-GB', { timeZone: tz, year: 'numeric' }).format(s * 1000);
           if (type === 1) return new Intl.DateTimeFormat('en-GB', { timeZone: tz, month: 'short' }).format(s * 1000);
-          if (type === 2) return new Intl.DateTimeFormat('en-GB', { timeZone: tz, day: '2-digit', month: 'short' }).format(s * 1000);
+          if (type === 2) return new Intl.DateTimeFormat('en-US', { timeZone: tz, day: 'numeric', month: 'short' }).format(s * 1000);
           return fmtTime(s, tz, type === 4);
         },
       },
@@ -207,12 +226,42 @@ export function ChartPane({ index, active, onActivate, onEditIndicator, register
     if (!chart) return;
     const c = chartColors();
     colorsRef.current = c;
-    chart.applyOptions(chartThemeOptions(c));
+    chart.applyOptions(chartThemeOptions(c, useChartPrefs.getState().showGrid));
     mainRef.current?.applyOptions(mainSeriesOptions(cfg.chartType, c));
     askLineRef.current?.applyOptions({ color: c.info });
     updateMarkers();
+    syncExtras();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [theme]);
+
+  // chart display preferences (grid, crosshair magnet, price scale mode)
+  useEffect(() => {
+    const c = colorsRef.current;
+    chartRef.current?.applyOptions({ grid: { vertLines: { color: c.grid, visible: showGrid }, horzLines: { color: c.grid, visible: showGrid } } });
+  }, [showGrid, theme]);
+  useEffect(() => { chartRef.current?.applyOptions({ crosshair: { mode: crosshairMode(crosshairMagnet, cfg.chartType) } }); }, [crosshairMagnet, cfg.chartType]);
+  useEffect(() => { chartRef.current?.priceScale('right').applyOptions({ mode: SCALE_MODE[priceScaleMode] }); }, [priceScaleMode]);
+
+  // watermark "XAUUSD · 15m"
+  useEffect(() => {
+    const wm = watermarkRef.current;
+    const el = containerRef.current;
+    if (!wm || !el) return;
+    let size = 0;
+    const apply = () => {
+      const next = watermarkSize(el.clientWidth);
+      if (next === size && size) return;
+      size = next;
+      wm.applyOptions({
+        visible: showWatermark,
+        lines: [{ text: `XAUUSD · ${tf.label}`, color: colorsRef.current.watermark, fontSize: next, fontStyle: '600', fontFamily: 'Inter, ui-sans-serif, system-ui, -apple-system, sans-serif' }],
+      });
+    };
+    apply();
+    const ro = new ResizeObserver(apply);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [showWatermark, tf.label, theme]);
 
   // main series (recreated when chart type changes)
   useEffect(() => {
@@ -240,11 +289,58 @@ export function ChartPane({ index, active, onActivate, onEditIndicator, register
     return src.map((b) => ({ time: t(b.time), open: b.open, high: b.high, low: b.low, close: b.close }));
   }, [isHA, cfg.chartType]);
 
+  /**
+   * Volume histogram (only when the provider really supplies volume — spot XAU/USD usually doesn't, then nothing is
+   * drawn) and London / New York session shading on intraday charts. Both live on hidden overlay scales in pane 0
+   * (so they never affect the price scale or the crosshair magnet) and are ordered beneath the candles.
+   */
+  const syncExtras = useCallback(() => {
+    const chart = chartRef.current;
+    if (!chart || !mainRef.current) return;
+    const bars = displayBars();
+    const c = colorsRef.current;
+    const ftf = tfRef.current;
+    const vol = extrasRef.current.showVolume && bars.some((b) => (b.volume ?? 0) > 0);
+    if (vol) {
+      if (!volRef.current) {
+        volRef.current = chart.addSeries(HistogramSeries, { priceScaleId: 'vol', priceFormat: { type: 'volume' }, lastValueVisible: false, priceLineVisible: false }, 0);
+        chart.priceScale('vol', 0).applyOptions({ scaleMargins: { top: 0.8, bottom: 0 }, visible: false });
+      }
+      volRef.current.setData(bars.map((b) => (b.volume != null ? { time: t(b.time), value: b.volume, color: b.close >= b.open ? c.upFill : c.downFill } : { time: t(b.time) })));
+      volRef.current.setSeriesOrder(0);
+    } else if (volRef.current) { chart.removeSeries(volRef.current); volRef.current = null; }
+    chart.priceScale('right').applyOptions({ scaleMargins: { top: 0.1, bottom: vol ? 0.22 : 0.08 } });
+
+    const sess = extrasRef.current.showSessions && !ftf.calendar && ftf.seconds < 4 * 3600 && bars.length > 0;
+    if (sess) {
+      if (!sessRef.current) {
+        sessRef.current = chart.addSeries(HistogramSeries, { priceScaleId: 'sess', base: 0, autoscaleInfoProvider: () => ({ priceRange: { minValue: 0, maxValue: 1 } }), lastValueVisible: false, priceLineVisible: false, priceFormat: { type: 'price', precision: 0, minMove: 1 } }, 0);
+        chart.priceScale('sess', 0).applyOptions({ scaleMargins: { top: 0, bottom: 0 }, visible: false });
+      }
+      sessRef.current.setData(bars.map((b) => { const col = sessionTint(b.time, c.light); return col ? { time: t(b.time), value: 1, color: col } : { time: t(b.time) }; }));
+      sessRef.current.setSeriesOrder(0);
+    } else if (sessRef.current) { chart.removeSeries(sessRef.current); sessRef.current = null; }
+  }, [displayBars]);
+
+  /** Live update of the forming candle for the volume / session series (no full redraw). */
+  const updateExtras = useCallback((bar: Bar) => {
+    const c = colorsRef.current;
+    if (volRef.current && bar.volume != null) volRef.current.update({ time: t(bar.time), value: bar.volume, color: bar.close >= bar.open ? c.upFill : c.downFill });
+    else if (!volRef.current && extrasRef.current.showVolume && (bar.volume ?? 0) > 0) syncExtras();
+    if (sessRef.current) {
+      const col = sessionTint(bar.time, c.light);
+      sessRef.current.update(col ? { time: t(bar.time), value: 1, color: col } : { time: t(bar.time) });
+    }
+  }, [syncExtras]);
+
   const applyMain = useCallback(() => {
     const s = mainRef.current;
     if (!s) return;
     s.setData(toSeriesData(displayBars()) as any);
-  }, [toSeriesData, displayBars]);
+    syncExtras();
+  }, [toSeriesData, displayBars, syncExtras]);
+
+  useEffect(() => { syncExtras(); }, [showVolume, showSessions, tf, syncExtras]);
 
   // ---------- indicators ----------
   const indTimer = useRef<number | null>(null);
@@ -419,8 +515,7 @@ export function ChartPane({ index, active, onActivate, onEditIndicator, register
       barsRef.current = bars;
       setEmpty(bars.length === 0);
       applyMain();
-      const n = bars.length;
-      chartRef.current?.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 160), to: n + 6 });
+      showLatest(true);
       setLoading(false);
       runIndicators();
       bump((x) => x + 1);
@@ -446,6 +541,7 @@ export function ChartPane({ index, active, onActivate, onEditIndicator, register
         const src = isHA ? heikinAshi(barsRef.current.slice(-2)).slice(-1)[0] : bar;
         if (cfg.chartType === 'line' || cfg.chartType === 'area') s.update({ time: t(src.time), value: src.close });
         else s.update({ time: t(src.time), open: src.open, high: src.high, low: src.low, close: src.close });
+        updateExtras(bar);
       }
       scheduleIndicators(800);
       bump((x) => x + 1);
@@ -477,6 +573,15 @@ export function ChartPane({ index, active, onActivate, onEditIndicator, register
 
   useEffect(() => { applyMain(); runIndicators(); }, [isHA]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  /** First load: fit short histories entirely; long ones show the latest ~160 candles (older history lazy-loads on scroll). */
+  function showLatest(fit: boolean) {
+    const ts = chartRef.current?.timeScale();
+    if (!ts) return;
+    const n = barsRef.current.length;
+    if (fit && n > 0 && n <= 200) ts.fitContent();
+    else ts.setVisibleLogicalRange({ from: Math.max(0, n - 160), to: n + 6 });
+  }
+
   // Ask line: only when the provider genuinely supplies bid/ask (spot feeds don't — then no line at all).
   useEffect(() => {
     const s = mainRef.current;
@@ -496,10 +601,7 @@ export function ChartPane({ index, active, onActivate, onEditIndicator, register
   useEffect(() => {
     applyMain();
     runIndicators();
-    if (replay.mode === 'off') {
-      const n = barsRef.current.length;
-      chartRef.current?.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 160), to: n + 6 });
-    }
+    if (replay.mode === 'off' && barsRef.current.length) showLatest(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [replay.mode, replay.cursor]);
 
@@ -533,22 +635,16 @@ export function ChartPane({ index, active, onActivate, onEditIndicator, register
     return () => registerApi?.(null);
   }, [registerApi]);
 
-  // ---------- legend ----------
+  // ---------- render ----------
   const bars = displayBars();
-  const li = legendIdx != null && legendIdx >= 0 && legendIdx < bars.length ? legendIdx : bars.length - 1;
-  const lb = bars[li];
-  const prev = bars[li - 1];
-  const chg = lb && prev ? lb.close - prev.close : 0;
-
   const toggleInd = (inst: IndicatorInstance) => updateChart(index, { indicators: cfg.indicators.map((i) => (i.uid === inst.uid ? { ...i, visible: !i.visible } : i)) });
   const removeInd = (inst: IndicatorInstance) => updateChart(index, { indicators: cfg.indicators.filter((i) => i.uid !== inst.uid) });
-
   const quoteOnly = !!source && !feed.hasCandles;
-  const up = chg >= 0;
-  const tone = up ? 'text-up' : 'text-down';
+  // Read in render (CSS variables are already switched when the theme store updates) so overlays recolour at once.
+  const colors = useMemo(() => chartColors(), [theme]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <div className={`relative h-full w-full overflow-hidden bg-ink-950 ${active ? 'ring-1 ring-inset ring-gold-500/40' : ''}`} onPointerDownCapture={onActivate}>
+    <div className={`relative h-full w-full overflow-hidden bg-ink-950 ${active && highlight ? 'ring-1 ring-inset ring-gold-500/40' : ''}`} onPointerDownCapture={onActivate}>
       <div ref={containerRef} className="absolute inset-0" />
       {chartReady && (
         <DrawingLayer
@@ -565,91 +661,73 @@ export function ChartPane({ index, active, onActivate, onEditIndicator, register
       {chartReady && aiVisible && aiOverlay && (
         <AiZones chart={chartReady.chart} series={chartReady.series} getBars={displayBars} tfSeconds={tf.seconds} overlay={aiOverlay} layers={aiLayers} />
       )}
+      {chartReady && !loading && bars.length > 0 && (
+        <LastPriceTag
+          chart={chartReady.chart}
+          series={chartReady.series}
+          getLastBar={lastBar}
+          tf={tf}
+          digits={digits}
+          up={colors.up}
+          down={colors.down}
+          showCountdown={showCountdown}
+          replay={replay.mode === 'on'}
+        />
+      )}
 
-      {/* Legend: symbol, OHLC of the hovered (or last) candle, indicator values */}
-      <div className="pointer-events-none absolute left-2 top-1.5 z-20 max-w-[calc(100%-72px)] select-none text-[11px] leading-5">
-        <div className="flex flex-wrap items-center gap-x-2 font-mono tabular-nums">
-          <span className="flex items-center gap-1.5 font-sans">
-            <span className="font-semibold tracking-wide text-ink-100">XAU/USD</span>
-            <span className="rounded bg-white/[0.06] px-1 text-[10px] font-semibold text-gold-300">{cfg.tf.startsWith('C') ? tf.label : cfg.tf}</span>
-            {source && <span className="hidden text-[10px] text-ink-400 sm:inline">{providerLabel(source)}</span>}
-          </span>
-          {replay.mode === 'on' && <span className="rounded bg-gold-500/20 px-1 font-sans text-[10px] font-semibold text-gold-300">REPLAY</span>}
-          {lb && (
-            <>
-              <span className="hidden text-ink-400 sm:inline">{fmtDateTime(lb.time, tz)}</span>
-              <span className="text-ink-400">O<b className={`ml-0.5 font-medium ${tone}`}>{num(lb.open, digits)}</b></span>
-              <span className="text-ink-400">H<b className={`ml-0.5 font-medium ${tone}`}>{num(lb.high, digits)}</b></span>
-              <span className="text-ink-400">L<b className={`ml-0.5 font-medium ${tone}`}>{num(lb.low, digits)}</b></span>
-              <span className="text-ink-400">C<b className={`ml-0.5 font-medium ${tone}`}>{num(lb.close, digits)}</b></span>
-              <span className={tone}>{up ? '+' : ''}{num(chg, digits)} ({prev ? ((chg / prev.close) * 100).toFixed(2) : '0.00'}%)</span>
-              {lb.volume != null && <span className="text-ink-400">Vol <b className="font-medium text-ink-200">{lb.volume}</b></span>}
-            </>
-          )}
-        </div>
-        {cfg.indicators.map((inst) => {
-          const meta = indicatorMeta(inst.type);
-          const o = outputsRef.current.get(inst.uid);
-          const note = inst.visible ? o?.notes?.[0] : undefined;
-          return (
-            <div key={inst.uid} className="pointer-events-auto group flex flex-wrap items-center gap-x-1.5 text-ink-300">
-              <span className={inst.visible ? '' : 'opacity-40'}>{meta.shortName} <span className="text-ink-400">{meta.inputs.filter((i) => i.type === 'int' || i.type === 'float').map((i) => inst.params[i.id]).join(' ')}</span></span>
-              {inst.visible && !note && o?.plots.slice(0, 4).map((p) => {
-                const v = p.values[li - (p.offset ?? 0)];
-                return <span key={p.id} className="font-mono tabular-nums" style={{ color: inst.colors[p.id] ?? p.color }}>{Number.isFinite(v) ? num(v, p.pane === 'overlay' ? digits : 2) : '—'}</span>;
-              })}
-              {note && <span className="flex items-center gap-1 text-ink-400" title={note}><Info size={11} />{note}</span>}
-              {indErrors[inst.uid] && <span className="text-down" title={indErrors[inst.uid]}>error: {indErrors[inst.uid].slice(0, 60)}</span>}
-              <span className="flex gap-1 opacity-70 group-hover:opacity-100 md:opacity-0">
-                <button className="flex h-6 w-6 items-center justify-center rounded hover:bg-white/[0.06] hover:text-gold-300" title={inst.visible ? 'Hide' : 'Show'} aria-label={inst.visible ? 'Hide indicator' : 'Show indicator'} onClick={() => toggleInd(inst)}>{inst.visible ? <Eye size={12} /> : <EyeOff size={12} />}</button>
-                <button className="flex h-6 w-6 items-center justify-center rounded hover:bg-white/[0.06] hover:text-gold-300" title="Settings" aria-label="Indicator settings" onClick={() => onEditIndicator(index, inst.uid)}><Settings2 size={12} /></button>
-                <button className="flex h-6 w-6 items-center justify-center rounded hover:bg-white/[0.06] hover:text-down" title="Remove" aria-label="Remove indicator" onClick={() => removeInd(inst)}><X size={12} /></button>
-              </span>
-            </div>
-          );
-        })}
-        {aiVisible && aiReport && (
-          <div className="pointer-events-auto flex items-center gap-1.5 text-ink-300">
-            <span className={`rounded px-1 text-[10px] font-semibold ${aiReport.decision === 'BUY' ? 'bg-up/15 text-up' : aiReport.decision === 'SELL' ? 'bg-down/15 text-down' : 'bg-white/[0.06] text-ink-200'}`}>AI {aiReport.decision}</span>
-            <span className="min-w-0 truncate text-ink-300" title={`${aiReport.strategyName ? `${aiReport.strategyName} · ` : ''}score ${aiReport.score.total}`}>{aiReport.strategyName ? `${aiReport.strategyName} · ` : ''}score {aiReport.score.total}</span>
-            <button className="shrink-0 hover:text-down" title="Hide AI overlay" aria-label="Hide AI overlay" onClick={() => useAiOverlay.getState().setVisible(false)}><X size={12} /></button>
-          </div>
-        )}
-        {marks.trades.length > 0 && (
-          <div className="pointer-events-auto flex items-center gap-1.5 text-ink-300">
-            <span className="min-w-0 break-words text-gold-300">Backtest: {marks.label} ({marks.trades.length} trades)</span>
-            <button className="shrink-0 hover:text-down" aria-label="Clear backtest marks" onClick={() => useChartMarks.getState().clear()}><X size={12} /></button>
-          </div>
-        )}
-      </div>
+      <ChartLegend
+        chart={chartReady?.chart ?? null}
+        getBars={displayBars}
+        cfg={cfg}
+        tf={tf}
+        digits={digits}
+        tz={tz}
+        up={colors.up}
+        down={colors.down}
+        outputs={outputsRef.current}
+        indErrors={indErrors}
+        replayOn={replay.mode === 'on'}
+        onToggle={toggleInd}
+        onEdit={(inst) => onEditIndicator(index, inst.uid)}
+        onRemove={removeInd}
+      />
 
       {loading && (
-        <div className="absolute inset-0 z-20 flex items-center justify-center bg-ink-950/50 backdrop-blur-[1px]">
-          <div className="flex items-center gap-2 rounded-full border border-white/[0.08] bg-ink-850/90 px-3 py-1.5 text-xs text-ink-300 shadow-pop"><Loader2 size={14} className="animate-spin text-gold-400" /> Loading {tf.label} candles…</div>
+        <div className="absolute inset-0 z-[19] bg-ink-950" aria-busy="true" aria-label={`Loading ${tf.label} candles`}>
+          {/* Placeholder skeleton (no data) while the real candles load */}
+          <div className="absolute inset-x-3 bottom-10 top-16 flex items-end gap-[5px] overflow-hidden opacity-70 md:inset-x-5">
+            {SKELETON_BARS.map((h, i) => <div key={i} className="skeleton min-w-0 flex-1 !rounded-[2px]" style={{ height: `${h}%` }} />)}
+          </div>
+          <div className="absolute right-0 top-14 bottom-10 w-[66px] space-y-6 px-2 pt-2">
+            {[0, 1, 2, 3, 4, 5].map((i) => <div key={i} className="skeleton h-2.5" />)}
+          </div>
+          <div className="absolute inset-x-0 bottom-0 flex h-8 items-center justify-center">
+            <div className="flex items-center gap-2 rounded-full border border-white/[0.08] bg-ink-850/90 px-3 py-1 text-[11px] text-ink-300 shadow-pop"><Loader2 size={13} className="animate-spin text-gold-400" /> Loading {tf.label} candles…</div>
+          </div>
         </div>
       )}
       {!loading && (quoteOnly || error || empty) && (
-        <div className="absolute inset-0 z-20 flex items-center justify-center p-6 text-center">
-          <div className="page-in max-w-sm rounded-2xl border border-white/[0.08] bg-ink-850/95 p-5 text-sm leading-relaxed text-ink-200 shadow-pop">
-            <CloudOff size={22} className="mx-auto mb-2 text-ink-400" />
+        <div className="absolute inset-0 z-20 flex items-center justify-center bg-ink-950/40 p-6 text-center backdrop-blur-[2px]">
+          <div className="page-in w-full max-w-sm rounded-3xl border border-white/[0.08] bg-ink-850/95 p-6 text-sm leading-relaxed text-ink-200 shadow-pop">
+            <span className={`mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl ${error ? 'bg-down/10 text-down' : 'bg-white/[0.05] text-ink-300'}`}><CloudOff size={22} /></span>
             {quoteOnly ? (
               <>
-                <p className="mb-1 font-semibold text-ink-100">No candles from this source</p>
-                <p className="text-ink-300">{providerLabel(source)} provides quotes only — configure Twelve Data or Pyth for candles.</p>
-                <p className="mt-2 text-xs text-ink-400">The live quote is still shown in the price ticker. Settings → Market data.</p>
+                <p className="mb-1 text-[15px] font-semibold text-ink-100">Quote only — no candles</p>
+                <p className="text-ink-300">{providerLabel(source)} provides live quotes but no candle history. Configure Twelve Data or Pyth for charts.</p>
+                <p className="mt-2 text-xs text-ink-400">The live price is still shown in the ticker · Settings → Market data.</p>
               </>
             ) : error ? (
               <>
-                <p className="mb-1 font-semibold text-down">Chart data unavailable</p>
-                <p className="text-ink-300">{error}</p>
+                <p className="mb-1 text-[15px] font-semibold text-ink-100">Chart data unavailable</p>
+                <p className="break-words text-ink-300">{error}</p>
                 <p className="mt-2 text-xs text-ink-400">No candles are shown rather than simulated ones.</p>
-                {source && <Button className="mt-3" loading={loading} onClick={() => setRetry((x) => x + 1)}>{!loading && <RefreshCw size={14} />} Retry</Button>}
+                {source && <Button className="mt-4 h-11 w-full rounded-2xl" loading={loading} onClick={() => setRetry((x) => x + 1)}>{!loading && <RefreshCw size={15} />} Retry</Button>}
               </>
             ) : (
               <>
-                <p className="mb-1 font-semibold text-ink-100">No candles for {tf.label}</p>
+                <p className="mb-1 text-[15px] font-semibold text-ink-100">No candles for {tf.label}</p>
                 <p className="text-ink-300">{providerLabel(source)} returned no history for this timeframe.</p>
-                <Button className="mt-3" loading={loading} onClick={() => setRetry((x) => x + 1)}>{!loading && <RefreshCw size={14} />} Retry</Button>
+                <Button className="mt-4 h-11 w-full rounded-2xl" loading={loading} onClick={() => setRetry((x) => x + 1)}>{!loading && <RefreshCw size={15} />} Retry</Button>
               </>
             )}
           </div>
@@ -680,6 +758,8 @@ export function ChartPane({ index, active, onActivate, onEditIndicator, register
 }
 
 const STEP_PRESETS = [1, 5, 10, 20, 50];
+/** Static placeholder heights for the loading skeleton (decorative only, not data). */
+const SKELETON_BARS = [38, 52, 44, 61, 48, 57, 70, 63, 55, 66, 74, 60, 68, 79, 72, 64, 58, 69, 77, 83, 71, 66, 75, 62];
 
 /** Replay controls: jump back / forward by a chosen number of candles, play, speed, exit. */
 function ReplayBar(p: { playing: boolean; speed: number; label: string; canBack: boolean; canForward: boolean; onTogglePlay: () => void; onStep: (n: number) => void; onSpeed: (s: number) => void; onExit: () => void }) {

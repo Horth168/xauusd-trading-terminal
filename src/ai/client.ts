@@ -111,6 +111,7 @@ export async function syncLocalSignals(report: AnalysisReport, set: CandleSet, s
 export interface ScannerStatus extends BaseDoc {
   online?: boolean; bridge?: string; live?: boolean; server?: string; lastScan?: number | null; lastDecision?: string | null; lastStatus?: string;
   lastError?: string | null; activeSignals?: number; version?: string; updatedAt?: number; tickAgeSec?: number;
+  mode?: 'cloud' | 'pc'; provider?: string; expectEverySec?: number;
 }
 
 export function useAiData() {
@@ -121,7 +122,9 @@ export function useAiData() {
     const latest = reports.items.find((r) => r.id === 'latest') ?? null;
     const scanner = status.items.find((s) => s.id === 'scanner') ?? null;
     const now = Date.now() / 1000;
-    const scannerOnline = !!scanner && scanner.online !== false && !!scanner.updatedAt && now - scanner.updatedAt < 120;
+    // online while heartbeats arrive on schedule: PC scanner ~every minute, cloud scanner every expectEverySec (5 min)
+    const window = Math.max(120, (Number(scanner?.expectEverySec) || 0) * 2 + 60);
+    const scannerOnline = !!scanner && scanner.online !== false && !!scanner.updatedAt && now - scanner.updatedAt < window;
     const sorted = [...signals.items].sort((a, b) => b.createdAt - a.createdAt);
     return { latest, reports: reports.items, signals: sorted, scanner, scannerOnline, loading: reports.loading || signals.loading };
   }, [reports, signals, status]);

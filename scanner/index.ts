@@ -20,6 +20,7 @@ import { mergeConfig, type AiConfig } from '../src/ai/config';
 import { notificationText, lifecycleText, reportSummary } from '../src/ai/explain';
 import { scriptStrategy, type StrategyDef } from '../src/ai/strategies';
 import { isActive } from '../src/ai/signals';
+import { notifyEvent, sendToAll as coreSendToAll } from './core';
 import type { SignalRecord } from '../src/ai/types';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -65,7 +66,7 @@ const { loadCandles, loadMarket } = marketClient({ provider: PROVIDER, tdKey: TD
 let cfg: AiConfig = mergeConfig(null);
 let extra: StrategyDef[] = [];
 let active: SignalRecord[] = [];
-const status: Record<string, unknown> = { version: VERSION, startedAt: Date.now(), online: true, provider: PROVIDER, bridge: 'unknown', lastScan: null, lastError: null, lastDecision: null };
+const status: Record<string, unknown> = { version: VERSION, startedAt: Date.now(), online: true, mode: 'pc', expectEverySec: 60, provider: PROVIDER, bridge: 'unknown', lastScan: null, lastError: null, lastDecision: null };
 let lastReportKey = '';
 let lastHeartbeat = 0;
 let busy = false;
@@ -90,43 +91,8 @@ async function loadActive() {
 }
 
 // ---------------- push ----------------
-interface SubDoc { id: string; endpoint: string; keys: { p256dh: string; auth: string } }
-
-async function sendToAll(payload: { title: string; body: string; url: string; tag: string }) {
-  const subs = (await col('push_subscriptions').get()).docs.map((d) => ({ id: d.id, ...(d.data() as Omit<SubDoc, 'id'>) }));
-  const results: { device: string; status: number | string }[] = [];
-  for (const s of subs) {
-    let attempt = 0, done = false;
-    while (!done && attempt < 3) {
-      attempt++;
-      try {
-        const r = await webpush.sendNotification({ endpoint: s.endpoint, keys: s.keys }, JSON.stringify(payload), { TTL: 1800, urgency: 'high', topic: payload.tag.slice(0, 32).replace(/[^A-Za-z0-9_-]/g, '') });
-        results.push({ device: s.id.slice(0, 8), status: r.statusCode }); done = true;
-      } catch (e: any) {
-        const code = e?.statusCode ?? 'error';
-        if (code === 404 || code === 410) { await col('push_subscriptions').doc(s.id).delete(); results.push({ device: s.id.slice(0, 8), status: `${code} removed` }); done = true; }
-        else if (attempt >= 3) results.push({ device: s.id.slice(0, 8), status: String(code) });
-        else await new Promise((r) => setTimeout(r, 1000 * 2 ** attempt));
-      }
-    }
-  }
-  return { results, devices: subs.length };
-}
-
-async function notify(e: ScanEvent) {
-  const decision = shouldNotify(e, cfg);
-  const logRef = col('notification_log').doc(e.key);
-  const text = e.type === 'confirmed' ? notificationText(e.signal) : lifecycleText(e.signal);
-  // Duplicate prevention: the log document id is the event key; create() fails if it was already sent.
-  try {
-    await logRef.create(clean({ id: e.key, key: e.key, type: e.type, signalId: e.signal.id, title: text.title, body: text.body, createdAt: Math.floor(Date.now() / 1000), status: decision.ok ? 'sending' : `skipped: ${decision.reason}` }));
-  } catch { return; } // already handled
-  if (!decision.ok) return;
-  const { results, devices } = await sendToAll({ ...text, url: `${APP_URL}/signals/${encodeURIComponent(e.signal.id)}`, tag: e.signal.id });
-  await logRef.update(clean({ status: devices ? 'sent' : 'no devices', results, sentAt: Math.floor(Date.now() / 1000) }));
-  if (e.type === 'confirmed') await col('ai_signals').doc(e.signal.id).set({ notified: true }, { merge: true });
-  log(`push ${e.type} ${e.signal.id} → ${devices} device(s)`, JSON.stringify(results));
-}
+const sendToAll = (payload: { title: string; body: string; url: string; tag: string }) => coreSendToAll(db, UID, webpush, payload);
+const notify = (e: ScanEvent) => notifyEvent(db, UID, webpush, cfg, e, APP_URL, log);
 
 // test notifications requested from the app (Notifications page → "Send test")
 col('push_requests').where('status', '==', 'pending').onSnapshot(async (snap) => {

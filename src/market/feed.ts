@@ -89,6 +89,8 @@ class FeedManager {
   private clock: number | null = null;
   private hoursTimer: number | null = null;
   private streamFailures = 0;
+  /** a better provider answered 429 (rate limit) during this connection attempt — retry it soon, not in 10 min */
+  private rateLimited = new Set<FeedKind>();
   private started = false;
   private runId = 0;
   private exhausted = new Set<string>();
@@ -151,10 +153,15 @@ class FeedManager {
     }
     useFeed.setState({ status: { state: 'connecting', source: null, detail: 'Selecting a market-data provider…' } });
     const list = await this.candidates();
+    this.rateLimited.clear();
     for (const k of list) {
       if (run !== this.runId) return;
       if (await this.tryProvider(k, run)) {
         this.scheduleProbe(list, k);
+        // A rate limit is temporary: if a better provider was only throttled, try it again in ~1 minute.
+        if (PRIORITY.slice(0, PRIORITY.indexOf(k)).some((b) => this.rateLimited.has(b))) {
+          this.reconnectTimer = window.setTimeout(() => this.restart(), 65_000);
+        }
         return;
       }
     }
@@ -192,7 +199,8 @@ class FeedManager {
         this.setTick(t);
       }
       markHealth(k, { configured: true });
-    } catch {
+    } catch (e) {
+      if (e instanceof ProviderError && e.status === 429) this.rateLimited.add(k);
       return false;
     }
     this.streamFailures = 0;

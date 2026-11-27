@@ -1,4 +1,28 @@
-# Optional background scanner & Web Push
+# Phone notifications (Web Push) — cloud scanner or PC scanner
+
+## Recommended: cloud scanner (no PC needed)
+
+`api/cron-scan.ts` runs one scan pass on Vercel with the same engine and sends Web Push. A free scheduler calls it
+every 5 minutes.
+
+1. Firebase Console → ⚙ Project settings → Service accounts → **Generate new private key** → save as
+   `scanner/service-account.json` (git-ignored; never commit it).
+2. `npm run push:env -- <your-user-id>` (user id: AUREX → Notifications). It writes `vercel-env.local.txt`
+   (git-ignored) with `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`, `FIREBASE_SERVICE_ACCOUNT` (base64),
+   `SCANNER_UID`, `CRON_SECRET`.
+3. Vercel → Project → Settings → Environment Variables: add them (Production) → **Redeploy**. `PYTH_API_KEY` or
+   `TWELVEDATA_API_KEY` must already be set (Pyth is used when present).
+4. cron-job.org → Create cronjob → URL `https://<your-app>/api/cron-scan`, every 5 minutes, Advanced → Headers:
+   `Authorization: Bearer <CRON_SECRET>`.
+5. AUREX → Notifications shows **Online · cloud**; tap **Test via scanner**.
+
+The bundle `api/_lib/cloud-scan.mjs` is generated from `scanner/core.ts` + `src/ai` by `npm run build:cloud-scan`
+(re-run it after changing the engine). Candle cache and duplicate-prevention state live in Firestore
+(`ai_status/scan_cache`, `notification_log`). Weekends/holidays cost no provider requests.
+
+---
+
+# Alternative: PC scanner
 
 AUREX works fully in the browser: while the app is open it analyses XAU/USD, tracks signals and shows in-app /
 browser notifications. The **scanner** is optional — run it only if you want BUY/SELL push notifications on your

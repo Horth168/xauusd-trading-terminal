@@ -122,11 +122,21 @@ export default function NotificationsPage() {
       </section>
 
       <section className="card p-4 md:p-5">
-        <h2 className="mb-2 flex items-center gap-2 font-semibold text-ink-100"><Server size={17} /> Background scanner</h2>
+        <h2 className="mb-1 flex items-center gap-2 font-semibold text-ink-100"><Server size={17} /> Cloud scanner — signals while the app is closed</h2>
+        <p className="mb-3 text-xs leading-relaxed text-ink-400">Runs the same AI engine on Vercel every 5 minutes (called by a free scheduler) and pushes BUY/SELL, TP and SL events to this phone. No PC needs to stay on. It never places trades.</p>
         <div className={`break-words rounded-2xl p-3 text-sm leading-relaxed [overflow-wrap:anywhere] ${scannerOnline ? 'bg-up/10 text-up' : 'bg-white/[0.03] text-ink-300'}`}>
-          {scannerOnline ? `Online · ${scanner?.server ?? ''} · last scan ${scanner?.lastScan ? fmtDateTime(scanner.lastScan, tz) : '—'} · tracking ${scanner?.activeSignals ?? 0} signal(s)` : `Offline${scanner?.updatedAt ? ` since ${fmtDateTime(scanner.updatedAt, tz)}` : ' — not set up yet'}${scanner?.lastError ? ` · ${scanner.lastError}` : ''}`}
+          {scannerOnline ? `Online · ${scanner?.mode === 'cloud' ? 'cloud' : 'PC'} · ${scanner?.provider ?? scanner?.server ?? ''} · last scan ${scanner?.lastScan ? fmtDateTime(scanner.lastScan, tz) : '—'} · tracking ${scanner?.activeSignals ?? 0} signal(s)` : `Offline${scanner?.updatedAt ? ` since ${fmtDateTime(scanner.updatedAt, tz)}` : ' — not set up yet'}${scanner?.lastError ? ` · ${scanner.lastError}` : ''}`}
         </div>
-        <p className="mt-2 text-xs leading-relaxed text-ink-400">The optional scanner runs on any always-on PC or VPS (reads Twelve Data or Pyth, never trades). Setup: docs/AI-SCANNER.md. Your scanner user id:</p>
+        {!scannerOnline && (
+          <ol className="mt-3 list-decimal space-y-1.5 pl-5 text-xs leading-relaxed text-ink-300">
+            <li>Firebase Console → ⚙ Project settings → Service accounts → <b>Generate new private key</b> → save as <code>scanner/service-account.json</code> on your PC.</li>
+            <li>On your PC run <code>npm run push:env -- {uid ?? '<user id>'}</code> — it writes <code>vercel-env.local.txt</code> with every value.</li>
+            <li>Vercel → Project → Settings → Environment Variables: add each line from that file, then <b>Redeploy</b>.</li>
+            <li>cron-job.org (free): new job → URL and header from the bottom of that file → every 5 minutes.</li>
+            <li>Come back here: the status turns <b>Online</b>; tap <b>Test via scanner</b> (arrives within 5 minutes).</li>
+          </ol>
+        )}
+        <p className="mt-3 text-xs leading-relaxed text-ink-400">Your user id (SCANNER_UID):</p>
         <div className="mt-1.5 flex items-center gap-2"><code className="min-w-0 flex-1 break-all rounded-lg bg-ink-900 px-2.5 py-2 text-xs text-ink-200">{uid ?? 'sign in first'}</code>{uid && <button className={`btn-icon hover:bg-white/[0.06] active:scale-90 ${copied ? 'text-up' : ''}`} onClick={() => { navigator.clipboard?.writeText(uid).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }).catch(() => {}); }} title={copied ? 'Copied' : 'Copy'} aria-label="Copy scanner user id">{copied ? <Check size={14} /> : <Copy size={14} />}</button>}</div>
       </section>
 

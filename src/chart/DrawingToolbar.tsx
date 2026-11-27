@@ -30,7 +30,7 @@ export function DrawingToolbar({ vertical = true }: { vertical?: boolean }) {
   const pick = (t: ToolSpec) => { setTool(t.id); setLast((l) => ({ ...l, [t.group]: t.id })); setOpen(null); };
 
   return (
-    <div className={`relative z-30 flex shrink-0 gap-0.5 border-ink-700 bg-ink-900 p-1 ${vertical ? 'w-10 flex-col border-r' : 'h-10 flex-row overflow-x-auto border-t'}`}>
+    <div className={`relative z-30 flex shrink-0 gap-0.5 border-white/[0.06] bg-ink-950 p-1 ${vertical ? 'w-10 flex-col border-r' : 'h-10 flex-row overflow-x-auto border-t'}`}>
       {GROUPS.map((g) => {
         const tools = TOOLS.filter((t) => t.group === g);
         const current = g === 'Cursor' ? 'cursor' : lastByGroup[g];

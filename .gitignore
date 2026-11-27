@@ -15,3 +15,7 @@ scanner/service-account.json
 scanner/*.json.key
 .env.*
 !.env.example
+
+# secrets prepared by npm run push:env
+vercel-env.local.txt
+service-account*.json
