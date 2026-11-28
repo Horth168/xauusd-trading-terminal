@@ -1,0 +1,573 @@
+// ════════════════════════════════════════════════════════════════════════════════════════════════
+// AURUM AI SNIPER V1 · shared engine (identical in the indicator and the strategy)
+// Gold (XAUUSD) Smart-Money scalping: liquidity sweep → confirmed CHoCH/BOS → displacement → FVG retrace.
+// Non-repainting: signals only on confirmed candle closes; swings are used only after confirmation
+// (swingLen candles after the high/low); higher-timeframe values come from the last CLOSED HTF candle.
+// ════════════════════════════════════════════════════════════════════════════════════════════════
+
+// ───────────────────────────── Inputs ─────────────────────────────
+G1 = "1 · Signals"
+showAplus = input.bool(true, "Show A+ signals", group = G1)
+showA = input.bool(true, "Show A signals", group = G1)
+showB = input.bool(false, "Show B signals (early, lower quality)", group = G1)
+swingLen = input.int(5, "Swing length (candles each side)", minval = 2, maxval = 20, group = G1, tooltip = "A swing high/low is confirmed this many candles after it forms, so structure breaks are known with that delay. Signals never use an unconfirmed swing.")
+sweepLookback = input.int(30, "Max candles from sweep to structure shift", minval = 3, maxval = 300, group = G1)
+
+G2 = "2 · Trend filters"
+trendMode = input.string("Allow confirmed reversals", "M15 trend filter", options = ["Strict (must agree)", "Allow confirmed reversals", "Off"], group = G2)
+tfTrend = input.timeframe("15", "Trend timeframe (M15)", group = G2)
+tfMom = input.timeframe("5", "Momentum timeframe (M5)", group = G2)
+useMomTf = input.bool(true, "Require M5 momentum", group = G2)
+useEma = input.bool(true, "Require EMA 50/200 alignment on the chart", group = G2)
+htfSwing = input.int(3, "Higher-timeframe swing length", minval = 2, maxval = 10, group = G2)
+
+G3 = "3 · Liquidity"
+eqTolAtr = input.float(0.10, "Equal highs/lows tolerance (× ATR)", minval = 0.0, step = 0.05, group = G3)
+usePrevDay = input.bool(true, "Previous day high/low (UTC day)", group = G3)
+useAsia = input.bool(true, "Asian session high/low", group = G3)
+
+G4 = "4 · Displacement & FVG"
+dispAtr = input.float(1.0, "Displacement: body ≥ × ATR", minval = 0.1, step = 0.1, group = G4)
+dispBody = input.float(0.6, "Displacement: body / range ≥", minval = 0.1, maxval = 1.0, step = 0.05, group = G4)
+useFvgEntry = input.bool(true, "Wait for a retrace into the FVG when one exists", group = G4)
+fvgMinAtr = input.float(0.10, "Minimum FVG size (× ATR)", minval = 0.0, step = 0.05, group = G4)
+fvgWait = input.int(20, "Max candles to wait for the FVG retrace", minval = 1, maxval = 300, group = G4)
+
+G5 = "5 · Momentum & chop"
+rsiMid = input.int(50, "RSI midline", minval = 1, maxval = 99, group = G5)
+rsiOB = input.int(78, "Skip BUY when RSI is above", minval = 50, maxval = 100, group = G5)
+rsiOS = input.int(22, "Skip SELL when RSI is below", minval = 0, maxval = 50, group = G5)
+useVolume = input.bool(true, "Use volume when the feed provides it", group = G5)
+erLen = input.int(20, "Chop filter length", minval = 5, maxval = 200, group = G5)
+minEr = input.float(0.15, "Min efficiency ratio (0 = off)", minval = 0.0, step = 0.05, group = G5)
+minAtrRatio = input.float(0.6, "Min ATR ÷ its 100-candle average (0 = off)", minval = 0.0, step = 0.05, group = G5)
+
+G6 = "6 · Risk & targets"
+slBufAtr = input.float(0.20, "SL buffer beyond the sweep (× ATR)", minval = 0.0, step = 0.05, group = G6)
+minSlAtr = input.float(0.50, "Minimum SL distance (× ATR)", minval = 0.0, step = 0.05, group = G6)
+maxSlAtr = input.float(4.0, "Maximum SL distance (× ATR), wider setups are skipped", minval = 0.5, step = 0.5, group = G6)
+tp1R = input.float(1.0, "TP1 (R)", minval = 0.1, step = 0.1, group = G6)
+tp2R = input.float(2.0, "TP2 (R)", minval = 0.1, step = 0.1, group = G6)
+tp3R = input.float(3.0, "TP3 (R)", minval = 0.1, step = 0.1, group = G6)
+targetSel = input.string("TP2", "Trade closes at (statistics and strategy)", options = ["TP1", "TP2", "TP3"], group = G6)
+costPts = input.float(0.30, "Round-trip cost in price (spread + commission + slippage)", minval = 0.0, step = 0.05, group = G6, tooltip = "Gold example: 0.30 = 30 cents per ounce. Subtracted from every closed trade's R in the statistics.")
+
+G7 = "7 · Sessions"
+tzSel = input.string("Cambodia (UTC+7)", "Session timezone", options = ["Cambodia (UTC+7)", "UTC", "Exchange"], group = G7, tooltip = "Default session times are in Cambodia time. If you change the timezone, change the session times too.")
+useSess = input.bool(true, "Only signal in the selected sessions", group = G7)
+sessAsia = input.session("0700-1500", "Asian session", group = G7)
+tradeAsia = input.bool(false, "Trade the Asian session", group = G7)
+sessLon = input.session("1400-2300", "London session", group = G7)
+tradeLon = input.bool(true, "Trade London", group = G7)
+sessNY = input.session("1900-0400", "New York session", group = G7)
+tradeNY = input.bool(true, "Trade New York", group = G7)
+sessOv = input.session("1900-2300", "London / New York overlap", group = G7)
+tradeOv = input.bool(true, "Trade the overlap", group = G7)
+
+// ───────────────────────────── Base series ─────────────────────────────
+tz = switch tzSel
+    "Cambodia (UTC+7)" => "Asia/Phnom_Penh"
+    "UTC" => "UTC"
+    => syminfo.timezone
+targetIdx = targetSel == "TP1" ? 1 : targetSel == "TP3" ? 3 : 2
+targetR = targetIdx == 1 ? tp1R : targetIdx == 3 ? tp3R : tp2R
+confirmed = barstate.isconfirmed
+
+atr = ta.atr(14)
+ema20 = ta.ema(close, 20)
+ema50 = ta.ema(close, 50)
+ema200 = ta.ema(close, 200)
+rsi = ta.rsi(close, 14)
+bodySz = math.abs(close - open)
+rangeSz = high - low
+bodyRatio = rangeSz > 0 ? bodySz / rangeSz : 0.0
+volAvg = ta.sma(volume, 20)
+volReal = not na(volAvg) and volAvg > 0
+volOK = not useVolume or not volReal or volume >= volAvg
+erDen = math.sum(math.abs(close - close[1]), erLen)
+erVal = not na(erDen) and erDen > 0 ? math.abs(close - close[erLen]) / erDen : 0.0
+atrAvg = ta.sma(atr, 100)
+atrRatio = not na(atrAvg) and atrAvg > 0 ? atr / atrAvg : 1.0
+notChoppy = (minEr <= 0 or erVal >= minEr) and (minAtrRatio <= 0 or atrRatio >= minAtrRatio)
+
+inSess(string s) =>
+    not na(time(timeframe.period, s, tz))
+inAsia = inSess(sessAsia)
+inLon = inSess(sessLon)
+inNY = inSess(sessNY)
+inOv = inSess(sessOv)
+sessOK = not useSess or (tradeAsia and inAsia) or (tradeLon and inLon) or (tradeNY and inNY) or (tradeOv and inOv)
+sessName = inOv ? "London/NY overlap" : inLon ? "London" : inNY ? "New York" : inAsia ? "Asia" : "Off-session"
+
+// ───────────────────────────── Higher timeframes (non-repainting) ─────────────────────────────
+// Trend: close beyond the last confirmed swing, agreeing with EMA 50/200. 1 bull, -1 bear, 0 neutral.
+htfTrendState(int len, int off) =>
+    float e50 = ta.ema(close, 50)
+    float e200 = ta.ema(close, 200)
+    float ph = ta.pivothigh(high, len, len)
+    float pl = ta.pivotlow(low, len, len)
+    var float swH = na
+    var float swL = na
+    var int dir = 0
+    if not na(ph)
+        swH := ph
+    if not na(pl)
+        swL := pl
+    if not na(swH) and close > swH
+        dir := 1
+        swH := na
+    if not na(swL) and close < swL
+        dir := -1
+        swL := na
+    int emaDir = na(e200) ? 0 : close > e50 and e50 > e200 ? 1 : close < e50 and e50 < e200 ? -1 : 0
+    int t = dir == 1 and emaDir >= 0 ? 1 : dir == -1 and emaDir <= 0 ? -1 : 0
+    t[off]
+
+// Momentum: close vs a rising / falling EMA 20 with RSI on the same side of 50.
+htfMomentum(int off) =>
+    float e = ta.ema(close, 20)
+    float r = ta.rsi(close, 14)
+    int m = close > e and r > 50 and e > e[1] ? 1 : close < e and r < 50 and e < e[1] ? -1 : 0
+    m[off]
+
+// TradingView's documented non-repainting pattern with lookahead_off: in real time read the previous (closed)
+// HTF candle; on history shift one chart candle. Both give the value of the last COMPLETED HTF candle.
+idxH = barstate.isrealtime ? 1 : 0
+idxC = barstate.isrealtime ? 0 : 1
+chartSec = timeframe.in_seconds()
+trendRemote = request.security(syminfo.tickerid, tfTrend, htfTrendState(htfSwing, idxH), lookahead = barmerge.lookahead_off)[idxC]
+momRemote = request.security(syminfo.tickerid, tfMom, htfMomentum(idxH), lookahead = barmerge.lookahead_off)[idxC]
+trendLocal = htfTrendState(htfSwing, 0)
+momLocal = htfMomentum(0)
+m15Trend = timeframe.in_seconds(tfTrend) > chartSec ? nz(trendRemote) : trendLocal
+m5Mom = timeframe.in_seconds(tfMom) > chartSec ? nz(momRemote) : momLocal
+trendChanged = confirmed and not na(m15Trend[1]) and m15Trend != m15Trend[1]
+
+// ───────────────────────────── Liquidity pools ─────────────────────────────
+var array<float> bslLv = array.new<float>()
+var array<string> bslNm = array.new<string>()
+var array<float> sslLv = array.new<float>()
+var array<string> sslNm = array.new<string>()
+
+pushPool(array<float> lv, array<string> nm, float price, string name) =>
+    if not na(price)
+        array.push(lv, price)
+        array.push(nm, name)
+        if array.size(lv) > 40
+            array.shift(lv)
+            array.shift(nm)
+
+// previous UTC day high / low
+dayNow = math.floor(time / 86400000)
+var int dayKey = na
+var float dayHi = na
+var float dayLo = na
+if na(dayKey) or dayNow != dayKey
+    if not na(dayKey) and usePrevDay
+        pushPool(bslLv, bslNm, dayHi, "Previous day high")
+        pushPool(sslLv, sslNm, dayLo, "Previous day low")
+    dayKey := dayNow
+    dayHi := high
+    dayLo := low
+else
+    dayHi := math.max(dayHi, high)
+    dayLo := math.min(dayLo, low)
+
+// Asian session high / low (stored when the session ends)
+var float asHi = na
+var float asLo = na
+if inAsia and not inAsia[1]
+    asHi := high
+    asLo := low
+else if inAsia
+    asHi := math.max(nz(asHi, high), high)
+    asLo := math.min(nz(asLo, low), low)
+if useAsia and not inAsia and inAsia[1] and not na(asHi)
+    pushPool(bslLv, bslNm, asHi, "Asian high")
+    pushPool(sslLv, sslNm, asLo, "Asian low")
+
+// confirmed swings
+ph = ta.pivothigh(high, swingLen, swingLen)
+pl = ta.pivotlow(low, swingLen, swingLen)
+var float lastSH = na
+var int lastSHBar = na
+var bool shBroken = true
+var float lastSL = na
+var int lastSLBar = na
+var bool slBroken = true
+var int structDir = 0
+var string structTxt = "—"
+if not na(ph)
+    bool eqh = not na(lastSH) and math.abs(ph - lastSH) <= eqTolAtr * atr
+    pushPool(bslLv, bslNm, ph, eqh ? "Equal highs" : "Swing high")
+    lastSH := ph
+    lastSHBar := bar_index - swingLen
+    shBroken := false
+if not na(pl)
+    bool eql = not na(lastSL) and math.abs(pl - lastSL) <= eqTolAtr * atr
+    pushPool(sslLv, sslNm, pl, eql ? "Equal lows" : "Swing low")
+    lastSL := pl
+    lastSLBar := bar_index - swingLen
+    slBroken := false
+
+// Sweep: a level is traded through; the candle closes back on the other side. Taken levels are removed.
+sweepScan(array<float> lv, array<string> nm, bool sellSide) =>
+    bool swept = false
+    float lvl = na
+    string name = ""
+    int n = array.size(lv)
+    if n > 0
+        for i = n - 1 to 0
+            float p = array.get(lv, i)
+            bool taken = sellSide ? low < p : high > p
+            if taken
+                bool rejected = sellSide ? close > p : close < p
+                if rejected and not swept
+                    swept := true
+                    lvl := p
+                    name := array.get(nm, i)
+                array.remove(lv, i)
+                array.remove(nm, i)
+    [swept, lvl, name]
+
+[sslSwept, sslSweptLv, sslSweptNm] = sweepScan(sslLv, sslNm, true)
+[bslSwept, bslSweptLv, bslSweptNm] = sweepScan(bslLv, bslNm, false)
+
+var int ssBar = na
+var float ssExt = na
+var string ssName = ""
+var int bsBar = na
+var float bsExt = na
+var string bsName = ""
+if sslSwept
+    ssBar := bar_index
+    ssExt := low
+    ssName := sslSweptNm
+else if not na(ssBar)
+    ssExt := math.min(ssExt, low)
+if bslSwept
+    bsBar := bar_index
+    bsExt := high
+    bsName := bslSweptNm
+else if not na(bsBar)
+    bsExt := math.max(bsExt, high)
+if not na(ssBar) and bar_index - ssBar > sweepLookback
+    ssBar := na
+if not na(bsBar) and bar_index - bsBar > sweepLookback
+    bsBar := na
+
+// ───────────────────────────── Displacement & FVG ─────────────────────────────
+bullDisp = close > open and bodySz >= dispAtr * atr and bodyRatio >= dispBody
+bearDisp = close < open and bodySz >= dispAtr * atr and bodyRatio >= dispBody
+var int lastBullDisp = na
+var int lastBearDisp = na
+if bullDisp
+    lastBullDisp := bar_index
+if bearDisp
+    lastBearDisp := bar_index
+
+var float fvgUpTop = na
+var float fvgUpBot = na
+var int fvgUpBar = na
+var float fvgDnTop = na
+var float fvgDnBot = na
+var int fvgDnBar = na
+if bar_index >= 2 and low > high[2] and low - high[2] >= fvgMinAtr * atr and close[1] > open[1]
+    fvgUpTop := low
+    fvgUpBot := high[2]
+    fvgUpBar := bar_index
+if bar_index >= 2 and high < low[2] and low[2] - high >= fvgMinAtr * atr and close[1] < open[1]
+    fvgDnTop := low[2]
+    fvgDnBot := high
+    fvgDnBar := bar_index
+
+// ───────────────────────────── Structure (close beyond a confirmed swing) ─────────────────────────────
+bullBreak = not na(lastSH) and not shBroken and close > lastSH
+bearBreak = not na(lastSL) and not slBroken and close < lastSL
+bool bullChoch = false
+bool bearChoch = false
+float brkUpLvl = na
+int brkUpFrom = na
+float brkDnLvl = na
+int brkDnFrom = na
+if bullBreak
+    bullChoch := structDir == -1
+    structDir := 1
+    shBroken := true
+    structTxt := bullChoch ? "Bullish CHoCH" : "Bullish BOS"
+    brkUpLvl := lastSH
+    brkUpFrom := lastSHBar
+if bearBreak
+    bearChoch := structDir == 1
+    structDir := -1
+    slBroken := true
+    structTxt := bearChoch ? "Bearish CHoCH" : "Bearish BOS"
+    brkDnLvl := lastSL
+    brkDnFrom := lastSLBar
+
+// ───────────────────────────── Setup state machines ─────────────────────────────
+var int buyState = 0
+var int buySetBar = na
+var float buyTop = na
+var float buyBot = na
+var float buyExt = na
+var string buyLiq = ""
+var bool buyChochF = false
+var bool buyDispF = false
+var int sellState = 0
+var int sellSetBar = na
+var float sellTop = na
+var float sellBot = na
+var float sellExt = na
+var string sellLiq = ""
+var bool sellChochF = false
+var bool sellDispF = false
+bool buyTrig = false
+bool buyFvgF = false
+bool sellTrig = false
+bool sellFvgF = false
+bool evBuyWait = false
+bool evSellWait = false
+
+if buyState == 1 and bar_index > buySetBar
+    if low < buyExt or bearBreak
+        buyState := 0
+    else if bar_index - buySetBar > fvgWait
+        buyState := 0
+    else if low <= buyTop and close > buyBot and close > open
+        buyTrig := true
+        buyFvgF := true
+        buyState := 0
+if sellState == 1 and bar_index > sellSetBar
+    if high > sellExt or bullBreak
+        sellState := 0
+    else if bar_index - sellSetBar > fvgWait
+        sellState := 0
+    else if high >= sellBot and close < sellTop and close < open
+        sellTrig := true
+        sellFvgF := true
+        sellState := 0
+
+if bullBreak and not na(ssBar)
+    bool fvgOk = not na(fvgUpBar) and fvgUpBar >= ssBar and fvgUpBot > ssExt
+    buyExt := ssExt
+    buyLiq := ssName
+    buyChochF := bullChoch
+    buyDispF := not na(lastBullDisp) and lastBullDisp >= ssBar
+    if useFvgEntry and fvgOk
+        buyState := 1
+        buySetBar := bar_index
+        buyTop := fvgUpTop
+        buyBot := fvgUpBot
+        evBuyWait := true
+    else
+        buyTrig := true
+        buyFvgF := fvgOk
+        buyState := 0
+    ssBar := na
+    sellState := 0
+if bearBreak and not na(bsBar)
+    bool fvgOk = not na(fvgDnBar) and fvgDnBar >= bsBar and fvgDnTop < bsExt
+    sellExt := bsExt
+    sellLiq := bsName
+    sellChochF := bearChoch
+    sellDispF := not na(lastBearDisp) and lastBearDisp >= bsBar
+    if useFvgEntry and fvgOk
+        sellState := 1
+        sellSetBar := bar_index
+        sellTop := fvgDnTop
+        sellBot := fvgDnBot
+        evSellWait := true
+    else
+        sellTrig := true
+        sellFvgF := fvgOk
+        sellState := 0
+    bsBar := na
+    buyState := 0
+
+// ───────────────────────────── Grading ─────────────────────────────
+gradeOf(bool htfOk, bool momTfOk, bool emaOk, bool disp, bool fvg, bool mom) =>
+    int c = (htfOk ? 1 : 0) + (momTfOk ? 1 : 0) + (emaOk ? 1 : 0) + (disp ? 1 : 0) + (fvg ? 1 : 0) + (mom ? 1 : 0)
+    c == 6 ? 3 : htfOk and c >= 4 ? 2 : c >= 3 ? 1 : 0
+gradeOn(int g) =>
+    (g == 3 and showAplus) or (g == 2 and showA) or (g == 1 and showB)
+revOk = trendMode == "Allow confirmed reversals"
+
+// BUY candidate (entry = this candle's close)
+bEntry = close
+bSlRaw = math.min(nz(buyExt, low), low) - slBufAtr * atr
+bSl = math.min(bSlRaw, bEntry - minSlAtr * atr)
+bRisk = bEntry - bSl
+bRiskOk = bRisk > 0 and bRisk <= maxSlAtr * atr
+bHtfOk = trendMode == "Off" or m15Trend == 1 or (revOk and buyChochF and buyDispF and m5Mom == 1)
+bMomTfOk = not useMomTf or m5Mom == 1
+bEmaOk = not useEma or (close > ema50 and ema50 > ema200)
+bMomOk = rsi > rsiMid and rsi < rsiOB and close > ema20 and volOK
+bGrade = gradeOf(bHtfOk, bMomTfOk, bEmaOk, buyDispF, buyFvgF, bMomOk)
+buyCand = confirmed and buyTrig and not sellTrig and sessOK and notChoppy and bRiskOk and gradeOn(bGrade)
+
+// SELL candidate
+sEntry = close
+sSlRaw = math.max(nz(sellExt, high), high) + slBufAtr * atr
+sSl = math.max(sSlRaw, sEntry + minSlAtr * atr)
+sRisk = sSl - sEntry
+sRiskOk = sRisk > 0 and sRisk <= maxSlAtr * atr
+sHtfOk = trendMode == "Off" or m15Trend == -1 or (revOk and sellChochF and sellDispF and m5Mom == -1)
+sMomTfOk = not useMomTf or m5Mom == -1
+sEmaOk = not useEma or (close < ema50 and ema50 < ema200)
+sMomOk = rsi < rsiMid and rsi > rsiOS and close < ema20 and volOK
+sGrade = gradeOf(sHtfOk, sMomTfOk, sEmaOk, sellDispF, sellFvgF, sMomOk)
+sellCand = confirmed and sellTrig and not buyTrig and sessOK and notChoppy and sRiskOk and gradeOn(sGrade)
+
+// ───────────────────────────── Trade engine & statistics ─────────────────────────────
+// One trade at a time. A trade is judged at the selected TP ("Trade closes at") or the SL. After that the price is
+// still followed for TP1/TP2/TP3 statistics until the SL, TP3 or the next trade. If the SL is touched in a candle,
+// TPs touched in the same candle are ignored (intrabar order unknown: conservative).
+var int tDir = 0
+var int tBar = na
+var float tEntry = na
+var float tSL = na
+var float tTP1 = na
+var float tTP2 = na
+var float tTP3 = na
+var float tRisk = na
+var int tGrade = 0
+var int tMax = 0
+var bool tResolved = true
+var bool tLive = false
+var int tTime = na
+var string tWhy = ""
+var string tOutcome = ""
+var float lastR = na
+
+var int nBuy = 0
+var int nSell = 0
+var int nClosed = 0
+var int nWin = 0
+var int nLoss = 0
+var float grossPos = 0.0
+var float grossNeg = 0.0
+var float netR = 0.0
+var float sumPlanRR = 0.0
+var int consec = 0
+var int maxConsec = 0
+var int nTracked = 0
+var int nTp1 = 0
+var int nTp2 = 0
+var int nTp3 = 0
+var int nSlHit = 0
+
+bool evTp1 = false
+bool evTp2 = false
+bool evTp3 = false
+bool evSl = false
+bool evWin = false
+bool evLoss = false
+bool evTrackEnd = false
+bool evReplaced = false
+
+if tLive and bar_index > tBar
+    bool hitSl = tDir == 1 ? low <= tSL : high >= tSL
+    if hitSl
+        evSl := true
+        if not tResolved
+            tResolved := true
+            evLoss := true
+        tLive := false
+        evTrackEnd := true
+    else
+        bool h1 = tDir == 1 ? high >= tTP1 : low <= tTP1
+        bool h2 = tDir == 1 ? high >= tTP2 : low <= tTP2
+        bool h3 = tDir == 1 ? high >= tTP3 : low <= tTP3
+        if tMax < 1 and h1
+            tMax := 1
+            evTp1 := true
+        if tMax < 2 and h2
+            tMax := 2
+            evTp2 := true
+        if tMax < 3 and h3
+            tMax := 3
+            evTp3 := true
+        if not tResolved and tMax >= targetIdx
+            tResolved := true
+            evWin := true
+        if tMax >= 3
+            tLive := false
+            evTrackEnd := true
+
+if evLoss
+    float r = -1.0 - costPts / tRisk
+    nClosed += 1
+    nLoss += 1
+    netR += r
+    grossNeg += -r
+    consec += 1
+    maxConsec := math.max(maxConsec, consec)
+    lastR := r
+    tOutcome := "LOSS · SL"
+if evWin
+    float r = targetR - costPts / tRisk
+    nClosed += 1
+    nWin += 1
+    netR += r
+    if r >= 0
+        grossPos += r
+    else
+        grossNeg += -r
+    consec := 0
+    lastR := r
+    tOutcome := "WIN · " + targetSel
+if evTrackEnd
+    nTracked += 1
+    nTp1 += tMax >= 1 ? 1 : 0
+    nTp2 += tMax >= 2 ? 1 : 0
+    nTp3 += tMax >= 3 ? 1 : 0
+    nSlHit += evSl ? 1 : 0
+
+canOpen = not (tLive and not tResolved)
+evBuy = buyCand and canOpen
+evSell = sellCand and canOpen
+if evBuy or evSell
+    if tLive
+        // the previous trade already reached its target; stop following it for TP statistics
+        nTracked += 1
+        nTp1 += tMax >= 1 ? 1 : 0
+        nTp2 += tMax >= 2 ? 1 : 0
+        nTp3 += tMax >= 3 ? 1 : 0
+        evReplaced := true
+    int d = evBuy ? 1 : -1
+    float rawSl = evBuy ? bSl : sSl
+    tDir := d
+    tBar := bar_index
+    tTime := time
+    tEntry := close
+    tSL := math.round_to_mintick(rawSl)
+    tRisk := math.abs(tEntry - tSL)
+    tTP1 := math.round_to_mintick(tEntry + d * tp1R * tRisk)
+    tTP2 := math.round_to_mintick(tEntry + d * tp2R * tRisk)
+    tTP3 := math.round_to_mintick(tEntry + d * tp3R * tRisk)
+    tGrade := evBuy ? bGrade : sGrade
+    tMax := 0
+    tResolved := false
+    tLive := true
+    tOutcome := "OPEN"
+    tWhy := (evBuy ? buyLiq : sellLiq) + " sweep → " + ((evBuy ? buyChochF : sellChochF) ? "CHoCH" : "BOS") + ((evBuy ? buyDispF : sellDispF) ? " + displacement" : "") + ((evBuy ? buyFvgF : sellFvgF) ? " → FVG retrace" : "")
+    sumPlanRR += targetR
+    if evBuy
+        nBuy += 1
+    else
+        nSell += 1
+tgtPrice = targetIdx == 1 ? tTP1 : targetIdx == 3 ? tTP3 : tTP2
+
+// ───────────────────────────── Text helpers ─────────────────────────────
+gradeTxt(int g) =>
+    g == 3 ? "A+" : g == 2 ? "A" : g == 1 ? "B" : "—"
+dirTxt(int d) =>
+    d == 1 ? "BULLISH" : d == -1 ? "BEARISH" : "NEUTRAL"
+fmtP(float p) =>
+    na(p) ? "—" : str.tostring(p, format.mintick)
+sgn(float x) =>
+    na(x) ? "—" : (x >= 0 ? "+" : "") + str.tostring(x, "#.##")
+pctTxt(int a, int b) =>
+    b > 0 ? str.tostring(100.0 * a / b, "#.0") + "%" : "—"
+chartTrend = structDir == 1 and close > ema50 ? 1 : structDir == -1 and close < ema50 ? -1 : 0

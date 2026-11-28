@@ -1,0 +1,23 @@
+@@sniper-indicator
+//@version=6
+// AURUM AI SNIPER V1 · XAUUSD Smart-Money indicator (M1 main, M5 / M15 confirmation)
+// Original strategy: liquidity sweep → confirmed CHoCH/BOS → displacement → FVG retrace, graded A+ / A / B.
+// Not financial advice. Statistics are simulated on the candles loaded on your chart and include costs you set.
+indicator("AURUM AI SNIPER V1", shorttitle = "AURUM SNIPER", overlay = true, max_lines_count = 500, max_labels_count = 500, max_boxes_count = 300)
+@@sniper-strategy
+//@version=6
+// AURUM AI SNIPER V1 · Strategy Tester version (same engine as the indicator)
+// Set realistic costs in Properties: commission and slippage. Defaults: 2 ticks slippage per fill, 1% margin (100:1, typical
+// for gold CFDs); with 100% margin a $10k test account cannot hold the risk-based position size and no orders fill.
+strategy("AURUM AI SNIPER V1 · Strategy", shorttitle = "AURUM SNIPER STRAT", overlay = true, process_orders_on_close = true, pyramiding = 0, initial_capital = 10000, currency = currency.USD, default_qty_type = strategy.fixed, default_qty_value = 1, commission_type = strategy.commission.cash_per_order, commission_value = 0.0, slippage = 2, margin_long = 1, margin_short = 1, calc_on_every_tick = false, max_lines_count = 100, max_labels_count = 100, max_boxes_count = 50)
+@@msnr-indicator
+//@version=6
+// AURUM MSNR FIBONACCI SNIPER · XAUUSD Market-Structure + Support/Resistance indicator with a Fibonacci 50% target
+// Not financial advice. Statistics are simulated on the candles loaded on your chart and include costs you set.
+indicator("AURUM MSNR FIBONACCI SNIPER", shorttitle = "AURUM MSNR", overlay = true, max_lines_count = 500, max_labels_count = 500, max_boxes_count = 300)
+@@msnr-strategy
+//@version=6
+// AURUM MSNR FIBONACCI SNIPER · Strategy Tester version (same engine as the indicator)
+// Set realistic costs in Properties: commission and slippage. Defaults: 2 ticks slippage per fill, 1% margin (100:1, typical
+// for gold CFDs); with 100% margin a $10k test account cannot hold the risk-based position size and no orders fill.
+strategy("AURUM MSNR FIBONACCI SNIPER · Strategy", shorttitle = "AURUM MSNR STRAT", overlay = true, process_orders_on_close = true, pyramiding = 0, initial_capital = 10000, currency = currency.USD, default_qty_type = strategy.fixed, default_qty_value = 1, commission_type = strategy.commission.cash_per_order, commission_value = 0.0, slippage = 2, margin_long = 1, margin_short = 1, calc_on_every_tick = false, max_lines_count = 100, max_labels_count = 100, max_boxes_count = 50)

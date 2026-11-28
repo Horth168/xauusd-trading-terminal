@@ -2,6 +2,7 @@ import * as ta from './ta';
 import type { Bar } from '../market/types';
 import { emptyOutput, type IndicatorDef, type InputDef, type PlotOutput } from './types';
 import { DEFAULT_CRT, autoRangeSec, crtScan, type CrtModel } from './crt';
+import { AURUM_INDICATORS } from './aurumIndicators';
 
 const int = (id: string, label: string, def: number, min = 1, max = 1000): InputDef => ({ id, label, type: 'int', default: def, min, max, step: 1 });
 const float = (id: string, label: string, def: number, step = 0.1): InputDef => ({ id, label, type: 'float', default: def, step });
@@ -278,6 +279,7 @@ export const BUILTINS: IndicatorDef[] = [
       return o;
     },
   },
+  ...AURUM_INDICATORS,
 ];
 
 export const BUILTIN_MAP = new Map(BUILTINS.map((d) => [d.id, d]));

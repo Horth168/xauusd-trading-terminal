@@ -1,0 +1,240 @@
+
+// ════════════════════════════════════════════════════════════════════════════════════════════════
+// Indicator layer: drawings, dashboard, alerts
+// ════════════════════════════════════════════════════════════════════════════════════════════════
+G8 = "8 · Visuals"
+showLevels = input.bool(true, "Entry / SL / TP lines with prices", group = G8)
+showZones = input.bool(true, "Shaded risk & reward zones", group = G8)
+showHist = input.bool(false, "Keep the levels of finished trades", group = G8)
+detailLbl = input.bool(false, "Prices inside the BUY/SELL label", group = G8)
+showResult = input.bool(true, "TP / SL result labels", group = G8)
+showEmas = input.bool(true, "EMA 20 / 50 / 200", group = G8)
+showSweeps = input.bool(true, "Liquidity sweep markers", group = G8)
+showStruct = input.bool(true, "BOS / CHoCH", group = G8)
+showFvgBox = input.bool(true, "FVG entry zone while waiting", group = G8)
+upCol = input.color(#16C784, "Bullish", group = G8)
+dnCol = input.color(#EA3943, "Bearish", group = G8)
+enCol = input.color(#F5C542, "Entry", group = G8)
+G9 = "9 · Dashboard"
+showDash = input.bool(true, "Show dashboard", group = G9)
+dashSize = input.string("Small", "Size", options = ["Tiny", "Small", "Normal"], group = G9)
+EXT = 12
+delL(line l) =>
+    if not na(l)
+        line.delete(l)
+delB(box b) =>
+    if not na(b)
+        box.delete(b)
+delT(label l) =>
+    if not na(l)
+        label.delete(l)
+
+plot(showEmas ? ema20 : na, "EMA 20", color = color.new(#94A3B8, 35), linewidth = 1)
+plot(showEmas ? ema50 : na, "EMA 50", color = color.new(#F5C542, 20), linewidth = 1)
+plot(showEmas ? ema200 : na, "EMA 200", color = color.new(#A78BFA, 20), linewidth = 2)
+plotshape(showSweeps and confirmed and sslSwept, "Sell-side liquidity sweep", style = shape.diamond, location = location.belowbar, color = color.new(upCol, 30), size = size.tiny)
+plotshape(showSweeps and confirmed and bslSwept, "Buy-side liquidity sweep", style = shape.diamond, location = location.abovebar, color = color.new(dnCol, 30), size = size.tiny)
+
+// structure labels
+if showStruct and confirmed and bullBreak and not na(brkUpFrom)
+    line.new(brkUpFrom, brkUpLvl, bar_index, brkUpLvl, color = color.new(upCol, 45), style = line.style_dotted)
+    label.new(math.round((brkUpFrom + bar_index) / 2), brkUpLvl, bullChoch ? "CHoCH" : "BOS", style = label.style_label_down, color = color.new(color.black, 100), textcolor = upCol, size = size.tiny)
+if showStruct and confirmed and bearBreak and not na(brkDnFrom)
+    line.new(brkDnFrom, brkDnLvl, bar_index, brkDnLvl, color = color.new(dnCol, 45), style = line.style_dotted)
+    label.new(math.round((brkDnFrom + bar_index) / 2), brkDnLvl, bearChoch ? "CHoCH" : "BOS", style = label.style_label_up, color = color.new(color.black, 100), textcolor = dnCol, size = size.tiny)
+
+// FVG zone while a setup waits for the retrace
+var box bxF = na
+if showFvgBox and (evBuyWait or evSellWait)
+    delB(bxF)
+    bool wb = evBuyWait
+    color fc = wb ? upCol : dnCol
+    bxF := box.new(wb ? fvgUpBar - 2 : fvgDnBar - 2, wb ? buyTop : sellTop, bar_index + 3, wb ? buyBot : sellBot, border_color = color.new(fc, 40), bgcolor = color.new(fc, 85), text = "FVG", text_size = size.tiny, text_color = fc)
+else if not na(bxF)
+    if buyState == 0 and sellState == 0
+        if (evBuy and buyFvgF) or (evSell and sellFvgF)
+            box.set_right(bxF, bar_index)
+        else
+            delB(bxF)
+        bxF := na
+    else
+        box.set_right(bxF, bar_index + 3)
+
+// trade levels
+var line lnE = na
+var line lnS = na
+var line lnT1 = na
+var line lnT2 = na
+var line lnT3 = na
+var box bxR = na
+var box bxW = na
+var label lbE = na
+var label lbS = na
+var label lbT1 = na
+var label lbT2 = na
+var label lbT3 = na
+
+setLineX(line l, int x) =>
+    if not na(l)
+        line.set_x2(l, x)
+setBoxX(box b, int x) =>
+    if not na(b)
+        box.set_right(b, x)
+setLblX(label l, int x) =>
+    if not na(l)
+        label.set_x(l, x)
+delLevels(line a, line b, line c, line d, line e, box f, box g, label h, label i, label j, label k, label m) =>
+    delL(a)
+    delL(b)
+    delL(c)
+    delL(d)
+    delL(e)
+    delB(f)
+    delB(g)
+    delT(h)
+    delT(i)
+    delT(j)
+    delT(k)
+    delT(m)
+
+// a finished (or replaced) trade: freeze its drawings, or remove them
+if evTrackEnd or evReplaced
+    if showHist
+        setLineX(lnE, bar_index)
+        setLineX(lnS, bar_index)
+        setLineX(lnT1, bar_index)
+        setLineX(lnT2, bar_index)
+        setLineX(lnT3, bar_index)
+        setBoxX(bxR, bar_index)
+        setBoxX(bxW, bar_index)
+        delT(lbE)
+        delT(lbS)
+        delT(lbT1)
+        delT(lbT2)
+        delT(lbT3)
+    else
+        delLevels(lnE, lnS, lnT1, lnT2, lnT3, bxR, bxW, lbE, lbS, lbT1, lbT2, lbT3)
+    lnE := na
+    lnS := na
+    lnT1 := na
+    lnT2 := na
+    lnT3 := na
+    bxR := na
+    bxW := na
+    lbE := na
+    lbS := na
+    lbT1 := na
+    lbT2 := na
+    lbT3 := na
+
+// result labels
+if showResult and (evTp1 or evTp2 or evTp3 or evSl)
+    if evSl
+        string t = evLoss ? "SL  " + sgn(lastR) + "R" : "SL (after " + targetSel + ")"
+        label.new(bar_index, tSL, t, style = label.style_label_left, color = color.new(dnCol, 10), textcolor = color.white, size = size.tiny)
+    else
+        int hitN = evTp3 ? 3 : evTp2 ? 2 : 1
+        float hitP = hitN == 3 ? tTP3 : hitN == 2 ? tTP2 : tTP1
+        string t = "TP" + str.tostring(hitN) + " ✓" + (evWin ? "  " + sgn(lastR) + "R" : "")
+        label.new(bar_index, hitP, t, style = label.style_label_left, color = color.new(upCol, 10), textcolor = color.white, size = size.tiny)
+
+// new trade
+if evBuy or evSell
+    bool isBuy = evBuy
+    int x2 = bar_index + EXT
+    if not showHist
+        delLevels(lnE, lnS, lnT1, lnT2, lnT3, bxR, bxW, lbE, lbS, lbT1, lbT2, lbT3)
+    if showZones
+        bxR := box.new(bar_index, math.max(tEntry, tSL), x2, math.min(tEntry, tSL), border_color = color.new(dnCol, 100), bgcolor = color.new(dnCol, 85))
+        bxW := box.new(bar_index, math.max(tEntry, tTP3), x2, math.min(tEntry, tTP3), border_color = color.new(upCol, 100), bgcolor = color.new(upCol, 88))
+    if showLevels
+        lnE := line.new(bar_index, tEntry, x2, tEntry, color = enCol, width = 2)
+        lnS := line.new(bar_index, tSL, x2, tSL, color = dnCol, width = 2)
+        lnT1 := line.new(bar_index, tTP1, x2, tTP1, color = color.new(upCol, 35), style = line.style_dashed)
+        lnT2 := line.new(bar_index, tTP2, x2, tTP2, color = color.new(upCol, 15), style = line.style_dashed)
+        lnT3 := line.new(bar_index, tTP3, x2, tTP3, color = upCol, width = 2)
+        lbE := label.new(x2, tEntry, "ENTRY  " + fmtP(tEntry), style = label.style_label_left, color = enCol, textcolor = #0B0F17, size = size.tiny)
+        lbS := label.new(x2, tSL, "SL  " + fmtP(tSL), style = label.style_label_left, color = dnCol, textcolor = color.white, size = size.tiny)
+        lbT1 := label.new(x2, tTP1, "TP1  " + fmtP(tTP1), style = label.style_label_left, color = color.new(upCol, 30), textcolor = color.white, size = size.tiny)
+        lbT2 := label.new(x2, tTP2, "TP2  " + fmtP(tTP2), style = label.style_label_left, color = color.new(upCol, 15), textcolor = color.white, size = size.tiny)
+        lbT3 := label.new(x2, tTP3, "TP3  " + fmtP(tTP3), style = label.style_label_left, color = upCol, textcolor = color.white, size = size.tiny)
+    string head = (isBuy ? "BUY " : "SELL ") + gradeTxt(tGrade)
+    string det = "Entry " + fmtP(tEntry) + "\nSL " + fmtP(tSL) + "\nTP1 " + fmtP(tTP1) + "\nTP2 " + fmtP(tTP2) + "\nTP3 " + fmtP(tTP3) + "\nRR 1:" + str.tostring(targetR, "#.##") + " (" + targetSel + ")\n" + str.format_time(time, "yyyy-MM-dd HH:mm", tz) + "\n" + tWhy
+    label.new(bar_index, isBuy ? low : high, detailLbl ? head + "\n" + det : head, yloc = isBuy ? yloc.belowbar : yloc.abovebar, style = isBuy ? label.style_label_up : label.style_label_down, color = isBuy ? upCol : dnCol, textcolor = color.white, size = size.small, tooltip = head + "\n" + det)
+else if tLive
+    int x2 = bar_index + EXT
+    setLineX(lnE, x2)
+    setLineX(lnS, x2)
+    setLineX(lnT1, x2)
+    setLineX(lnT2, x2)
+    setLineX(lnT3, x2)
+    setBoxX(bxR, x2)
+    setBoxX(bxW, x2)
+    setLblX(lbE, x2)
+    setLblX(lbS, x2)
+    setLblX(lbT1, x2)
+    setLblX(lbT2, x2)
+    setLblX(lbT3, x2)
+
+// ───────────────────────────── Dashboard ─────────────────────────────
+var table dash = table.new(position.top_right, 2, 25, bgcolor = color.new(#0B0F17, 8), frame_color = color.new(#334155, 30), frame_width = 1, border_color = color.new(#1E293B, 0), border_width = 1)
+ts = dashSize == "Tiny" ? size.tiny : dashSize == "Normal" ? size.normal : size.small
+dirCol(int d) =>
+    d == 1 ? upCol : d == -1 ? dnCol : color.gray
+row(int r, string k, string v, color vc) =>
+    table.cell(dash, 0, r, k, text_color = color.new(#CBD5E1, 0), text_size = ts, text_halign = text.align_left)
+    table.cell(dash, 1, r, v, text_color = vc, text_size = ts, text_halign = text.align_right)
+
+if showDash and barstate.islast
+    table.cell(dash, 0, 0, "AURUM AI SNIPER V1", text_color = enCol, text_size = ts, text_halign = text.align_left)
+    table.cell(dash, 1, 0, syminfo.ticker + " · " + timeframe.period, text_color = color.new(#CBD5E1, 0), text_size = ts, text_halign = text.align_right)
+    row(1, "Trend (chart)", dirTxt(chartTrend), dirCol(chartTrend))
+    row(2, "M5 momentum", dirTxt(m5Mom), dirCol(m5Mom))
+    row(3, "M15 trend", dirTxt(m15Trend), dirCol(m15Trend))
+    string liq = not na(ssBar) ? "Sell-side swept · " + ssName : not na(bsBar) ? "Buy-side swept · " + bsName : "No fresh sweep"
+    row(4, "Liquidity", liq, not na(ssBar) ? upCol : not na(bsBar) ? dnCol : color.gray)
+    row(5, "Structure", structTxt, structDir == 1 ? upCol : structDir == -1 ? dnCol : color.gray)
+    row(6, "RSI 14", str.tostring(rsi, "#.0") + (rsi > rsiMid ? " · bullish" : rsi < rsiMid ? " · bearish" : ""), rsi > rsiMid ? upCol : rsi < rsiMid ? dnCol : color.gray)
+    string setup = buyState == 1 ? "BUY setup · waiting FVG" : sellState == 1 ? "SELL setup · waiting FVG" : "No active setup"
+    row(7, "Setup", setup, buyState == 1 ? upCol : sellState == 1 ? dnCol : color.gray)
+    row(8, "Session", sessName + (sessOK ? "" : " (filtered)"), sessOK ? color.new(#CBD5E1, 0) : color.gray)
+    string last = tDir == 0 ? "None yet" : (tDir == 1 ? "BUY " : "SELL ") + gradeTxt(tGrade) + " · " + str.format_time(tTime, "MM-dd HH:mm", tz)
+    row(9, "Latest signal", last, tDir == 1 ? upCol : tDir == -1 ? dnCol : color.gray)
+    row(10, "Status", tOutcome == "" ? "—" : tOutcome, str.startswith(tOutcome, "WIN") ? upCol : str.startswith(tOutcome, "LOSS") ? dnCol : enCol)
+    row(11, "Entry", fmtP(tEntry), enCol)
+    row(12, "Stop loss", fmtP(tSL), dnCol)
+    row(13, "TP1 / TP2 / TP3", fmtP(tTP1) + " / " + fmtP(tTP2) + " / " + fmtP(tTP3), upCol)
+    row(14, "Risk : reward", "1:" + str.tostring(targetR, "#.##") + " (" + targetSel + ")", color.new(#CBD5E1, 0))
+    row(15, "Signals (buy / sell)", str.tostring(nBuy + nSell) + " (" + str.tostring(nBuy) + " / " + str.tostring(nSell) + ")", color.new(#CBD5E1, 0))
+    row(16, "Closed: wins / losses", str.tostring(nClosed) + ": " + str.tostring(nWin) + " / " + str.tostring(nLoss), color.new(#CBD5E1, 0))
+    row(17, "Win rate", pctTxt(nWin, nClosed), nClosed > 0 and nWin * 3 >= nClosed ? upCol : dnCol)
+    row(18, "TP1 / TP2 / TP3 hit", pctTxt(nTp1, nTracked) + " / " + pctTxt(nTp2, nTracked) + " / " + pctTxt(nTp3, nTracked), color.new(#CBD5E1, 0))
+    row(19, "SL hit (before TP3)", pctTxt(nSlHit, nTracked), dnCol)
+    string pf = grossNeg > 0 ? str.tostring(grossPos / grossNeg, "#.##") : grossPos > 0 ? "∞" : "—"
+    row(20, "Profit factor", pf, grossPos >= grossNeg ? upCol : dnCol)
+    row(21, "Net R (after costs)", sgn(netR) + "R", netR >= 0 ? upCol : dnCol)
+    row(22, "Avg R per trade", nClosed > 0 ? sgn(netR / nClosed) + "R" : "—", netR >= 0 ? upCol : dnCol)
+    row(23, "Avg planned R:R", nBuy + nSell > 0 ? "1:" + str.tostring(sumPlanRR / (nBuy + nSell), "#.##") : "—", color.new(#CBD5E1, 0))
+    row(24, "Max losses in a row", str.tostring(maxConsec), maxConsec >= 5 ? dnCol : color.new(#CBD5E1, 0))
+
+// ───────────────────────────── Alerts ─────────────────────────────
+alertcondition(evBuy and tGrade == 3, "A+ BUY", "AURUM A+ BUY · {{ticker}} {{interval}} · close {{close}}")
+alertcondition(evSell and tGrade == 3, "A+ SELL", "AURUM A+ SELL · {{ticker}} {{interval}} · close {{close}}")
+alertcondition(evBuy and tGrade == 2, "A BUY", "AURUM A BUY · {{ticker}} {{interval}} · close {{close}}")
+alertcondition(evSell and tGrade == 2, "A SELL", "AURUM A SELL · {{ticker}} {{interval}} · close {{close}}")
+alertcondition(evTp1, "TP1 reached", "AURUM TP1 reached · {{ticker}} {{interval}}")
+alertcondition(evTp2, "TP2 reached", "AURUM TP2 reached · {{ticker}} {{interval}}")
+alertcondition(evTp3, "TP3 reached", "AURUM TP3 reached · {{ticker}} {{interval}}")
+alertcondition(evSl, "Stop loss reached", "AURUM stop loss reached · {{ticker}} {{interval}}")
+alertcondition(trendChanged, "M15 trend changed", "AURUM M15 trend changed · {{ticker}} {{interval}}")
+
+// Full details (entry, SL, TPs, RR, grade): create ONE alert with condition "Any alert() function call".
+tradeMsg = syminfo.ticker + " " + timeframe.period + " | " + (tDir == 1 ? "BUY" : "SELL") + " " + gradeTxt(tGrade) + " | Entry " + fmtP(tEntry) + " | SL " + fmtP(tSL) + " | TP1 " + fmtP(tTP1) + " | TP2 " + fmtP(tTP2) + " | TP3 " + fmtP(tTP3) + " | RR 1:" + str.tostring(targetR, "#.##") + " (" + targetSel + ")"
+if evBuy or evSell
+    alert("AURUM AI SNIPER V1 · NEW " + tradeMsg, alert.freq_once_per_bar_close)
+if evTp1 or evTp2 or evTp3
+    alert("AURUM AI SNIPER V1 · " + (evTp3 ? "TP3" : evTp2 ? "TP2" : "TP1") + " reached · " + tradeMsg, alert.freq_once_per_bar_close)
+if evSl
+    alert("AURUM AI SNIPER V1 · STOP LOSS reached · " + tradeMsg, alert.freq_once_per_bar_close)
+if trendChanged
+    alert("AURUM AI SNIPER V1 · M15 trend now " + dirTxt(m15Trend) + " · " + syminfo.ticker + " " + timeframe.period, alert.freq_once_per_bar_close)

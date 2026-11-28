@@ -1,0 +1,27 @@
+
+// ════════════════════════════════════════════════════════════════════════════════════════════════
+// Strategy layer: same entries and exits as the indicator.
+// Entry at the signal candle's close (process_orders_on_close), stop = SL, limit = the selected TP.
+// Note: when SL and TP are inside the same candle, TradingView's broker emulator decides the order from the
+// candle's open; the indicator's statistics always count that case as a loss (more conservative).
+// ════════════════════════════════════════════════════════════════════════════════════════════════
+G10 = "10 · Strategy"
+riskCash = input.float(100.0, "Risk per trade (account currency)", minval = 1.0, step = 10.0, group = G10, tooltip = "Position size = this amount ÷ (SL distance × point value), so 1R = this amount. Net profit ÷ this amount = net R.")
+maxQty = input.float(1000000.0, "Maximum quantity", minval = 0.0001, group = G10)
+
+qtyFor(float risk) =>
+    float q = risk > 0 ? riskCash / (risk * syminfo.pointvalue) : 0.0
+    math.min(maxQty, math.max(0.0, q))
+
+if evBuy
+    strategy.entry("AURUM BUY", strategy.long, qty = qtyFor(tRisk), comment = "BUY " + gradeTxt(tGrade))
+    strategy.exit("BUY exit", from_entry = "AURUM BUY", stop = tSL, limit = tgtPrice, comment_loss = "SL", comment_profit = targetSel)
+if evSell
+    strategy.entry("AURUM SELL", strategy.short, qty = qtyFor(tRisk), comment = "SELL " + gradeTxt(tGrade))
+    strategy.exit("SELL exit", from_entry = "AURUM SELL", stop = tSL, limit = tgtPrice, comment_loss = "SL", comment_profit = targetSel)
+
+plot(tLive and not tResolved ? tEntry : na, "Entry", color = color.new(#F5C542, 0), style = plot.style_linebr, linewidth = 2)
+plot(tLive and not tResolved ? tSL : na, "Stop loss", color = color.new(#EA3943, 0), style = plot.style_linebr, linewidth = 2)
+plot(tLive and not tResolved ? tgtPrice : na, "Target", color = color.new(#16C784, 0), style = plot.style_linebr, linewidth = 2)
+plotshape(evBuy, "BUY", style = shape.labelup, location = location.belowbar, color = #16C784, text = "BUY", textcolor = color.white, size = size.small)
+plotshape(evSell, "SELL", style = shape.labeldown, location = location.abovebar, color = #EA3943, text = "SELL", textcolor = color.white, size = size.small)

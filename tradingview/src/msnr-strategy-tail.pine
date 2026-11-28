@@ -1,0 +1,29 @@
+
+// ════════════════════════════════════════════════════════════════════════════════════════════════
+// Strategy layer: same entries and exits as the indicator.
+// Entry at the signal candle's close (process_orders_on_close), stop = SL, limit = Fibonacci 50% TP.
+// When SL and TP are inside the same candle, TradingView's broker emulator decides the order from the candle's
+// open; the indicator's statistics always count that case as a loss (more conservative).
+// ════════════════════════════════════════════════════════════════════════════════════════════════
+G8 = "8 · Strategy"
+riskCash = input.float(100.0, "Risk per trade (account currency)", minval = 1.0, step = 10.0, group = G8, tooltip = "Position size = this amount ÷ (SL distance × point value), so 1R = this amount. Net profit ÷ this amount = net R.")
+maxQty = input.float(1000000.0, "Maximum quantity", minval = 0.0001, group = G8)
+
+qtyFor(float risk) =>
+    float q = risk > 0 ? riskCash / (risk * syminfo.pointvalue) : 0.0
+    math.min(maxQty, math.max(0.0, q))
+
+if evBuy
+    strategy.entry("MSNR BUY", strategy.long, qty = qtyFor(tRisk), comment = "BUY " + gradeTxt(tGrade))
+    strategy.exit("BUY exit", from_entry = "MSNR BUY", stop = tSL, limit = tTP, comment_loss = "SL", comment_profit = "Fib 50%")
+if evSell
+    strategy.entry("MSNR SELL", strategy.short, qty = qtyFor(tRisk), comment = "SELL " + gradeTxt(tGrade))
+    strategy.exit("SELL exit", from_entry = "MSNR SELL", stop = tSL, limit = tTP, comment_loss = "SL", comment_profit = "Fib 50%")
+
+plot(tLive ? tEntry : na, "Entry", color = color.new(#F5C542, 0), style = plot.style_linebr, linewidth = 2)
+plot(tLive ? tSL : na, "Stop loss", color = color.new(#EA3943, 0), style = plot.style_linebr, linewidth = 2)
+plot(tLive ? tTP : na, "TP Fib 50%", color = color.new(#16C784, 0), style = plot.style_linebr, linewidth = 2)
+plot(nearSup, "Nearest support", color = color.new(#16C784, 60), style = plot.style_stepline)
+plot(nearRes, "Nearest resistance", color = color.new(#EA3943, 60), style = plot.style_stepline)
+plotshape(evBuy, "BUY", style = shape.labelup, location = location.belowbar, color = #16C784, text = "BUY", textcolor = color.white, size = size.small)
+plotshape(evSell, "SELL", style = shape.labeldown, location = location.abovebar, color = #EA3943, text = "SELL", textcolor = color.white, size = size.small)

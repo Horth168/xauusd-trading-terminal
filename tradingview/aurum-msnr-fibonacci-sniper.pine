@@ -1,0 +1,717 @@
+//@version=6
+// AURUM MSNR FIBONACCI SNIPER · XAUUSD Market-Structure + Support/Resistance indicator with a Fibonacci 50% target
+// Not financial advice. Statistics are simulated on the candles loaded on your chart and include costs you set.
+indicator("AURUM MSNR FIBONACCI SNIPER", shorttitle = "AURUM MSNR", overlay = true, max_lines_count = 500, max_labels_count = 500, max_boxes_count = 300)
+
+// ════════════════════════════════════════════════════════════════════════════════════════════════
+// AURUM MSNR FIBONACCI SNIPER · shared engine (identical in the indicator and the strategy)
+// MSNR: support / resistance from confirmed swing points (candle bodies by default) widened into ATR zones.
+// Entry: test of a zone → rejection candle → candle CLOSE beyond the last confirmed minor swing.
+// Target: Fibonacci 50% of the measured swing (retracement or projected measured move). No other level is used.
+// Non-repainting: confirmed closes only; swings used only after confirmation; HTF from the last closed HTF candle.
+// ════════════════════════════════════════════════════════════════════════════════════════════════
+
+// ───────────────────────────── Inputs ─────────────────────────────
+G1 = "1 · Signals"
+showAplus = input.bool(true, "Show A+ signals", group = G1)
+showA = input.bool(true, "Show A signals", group = G1)
+showB = input.bool(false, "Show B signals (early, lower quality)", group = G1)
+
+G2 = "2 · MSNR structure"
+swingLen = input.int(10, "Major swing length (S/R levels)", minval = 3, maxval = 50, group = G2, tooltip = "Major swings are confirmed this many candles after they form; new S/R zones appear with that delay.")
+minorLen = input.int(3, "Minor swing length (structure confirmation)", minval = 2, maxval = 20, group = G2)
+levelSrc = input.string("Candle bodies (MSNR)", "S/R levels from", options = ["Candle bodies (MSNR)", "Wicks"], group = G2)
+zoneAtr = input.float(0.30, "Zone half-width (× ATR)", minval = 0.05, step = 0.05, group = G2)
+maxZones = input.int(10, "Max zones per side", minval = 2, maxval = 30, group = G2)
+testWindow = input.int(20, "Max candles from zone test to confirmation", minval = 2, maxval = 200, group = G2)
+
+G3 = "3 · Fibonacci"
+fibMethod = input.string("Retracement of the measured swing", "Fibonacci 50% method", options = ["Retracement of the measured swing", "Projected measured move"], group = G3, tooltip = "Retracement: TP = swing extreme + 50% of the swing. Projection: TP = entry + 50% of the swing length. 50% is a price level, not a probability.")
+showExt = input.bool(false, "Show 127.2% / 161.8% extensions", group = G3)
+
+G4 = "4 · Risk"
+minRR = input.float(1.5, "Minimum reward : risk (else no trade)", minval = 0.1, step = 0.1, group = G4)
+slBufAtr = input.float(0.20, "SL buffer beyond the zone / test extreme (× ATR)", minval = 0.0, step = 0.05, group = G4)
+minSlAtr = input.float(0.50, "Minimum SL distance (× ATR)", minval = 0.0, step = 0.05, group = G4)
+maxSlAtr = input.float(4.0, "Maximum SL distance (× ATR)", minval = 0.5, step = 0.5, group = G4)
+costPts = input.float(0.30, "Round-trip cost in price (spread + commission + slippage)", minval = 0.0, step = 0.05, group = G4)
+
+G5 = "5 · Multi-timeframe"
+useM15 = input.bool(true, "M15 trend confirmation", group = G5)
+useM5 = input.bool(true, "M5 structure confirmation", group = G5)
+tfTrend = input.timeframe("15", "Major direction timeframe", group = G5)
+tfStruct = input.timeframe("5", "Short-term structure timeframe", group = G5)
+htfSwing = input.int(3, "Higher-timeframe swing length", minval = 2, maxval = 10, group = G5)
+
+// ───────────────────────────── Base series ─────────────────────────────
+confirmed = barstate.isconfirmed
+atr = ta.atr(14)
+useBodies = levelSrc == "Candle bodies (MSNR)"
+isRetr = fibMethod == "Retracement of the measured swing"
+hiSrc = useBodies ? math.max(open, close) : high
+loSrc = useBodies ? math.min(open, close) : low
+rangeSz = high - low
+bodySz = math.abs(close - open)
+lowerWick = math.min(open, close) - low
+upperWick = high - math.max(open, close)
+bullEngulf = bar_index > 0 and close[1] < open[1] and close > open and close >= open[1] and open <= close[1]
+bearEngulf = bar_index > 0 and close[1] > open[1] and close < open and close <= open[1] and open >= close[1]
+
+// ───────────────────────────── Higher timeframes (non-repainting) ─────────────────────────────
+htfTrendState(int len, int off) =>
+    float e50 = ta.ema(close, 50)
+    float e200 = ta.ema(close, 200)
+    float ph = ta.pivothigh(high, len, len)
+    float pl = ta.pivotlow(low, len, len)
+    var float swH = na
+    var float swL = na
+    var int dir = 0
+    if not na(ph)
+        swH := ph
+    if not na(pl)
+        swL := pl
+    if not na(swH) and close > swH
+        dir := 1
+        swH := na
+    if not na(swL) and close < swL
+        dir := -1
+        swL := na
+    int emaDir = na(e200) ? 0 : close > e50 and e50 > e200 ? 1 : close < e50 and e50 < e200 ? -1 : 0
+    int t = dir == 1 and emaDir >= 0 ? 1 : dir == -1 and emaDir <= 0 ? -1 : 0
+    t[off]
+
+idxH = barstate.isrealtime ? 1 : 0
+idxC = barstate.isrealtime ? 0 : 1
+chartSec = timeframe.in_seconds()
+m15Remote = request.security(syminfo.tickerid, tfTrend, htfTrendState(htfSwing, idxH), lookahead = barmerge.lookahead_off)[idxC]
+m5Remote = request.security(syminfo.tickerid, tfStruct, htfTrendState(htfSwing, idxH), lookahead = barmerge.lookahead_off)[idxC]
+localTrend = htfTrendState(htfSwing, 0)
+m15Trend = timeframe.in_seconds(tfTrend) > chartSec ? nz(m15Remote) : localTrend
+m5Trend = timeframe.in_seconds(tfStruct) > chartSec ? nz(m5Remote) : localTrend
+
+// ───────────────────────────── Zones ─────────────────────────────
+type Zone
+    int kind
+    float price
+    float top
+    float bot
+    int born
+    int touches
+    bool flipped
+    bool inside
+
+var array<Zone> zones = array.new<Zone>()
+
+addZone(array<Zone> zs, int kind, float price, float w, int maxZ) =>
+    if w > 0 and not na(price)
+        bool merged = false
+        int n = array.size(zs)
+        if n > 0
+            for k = 0 to n - 1
+                Zone z = array.get(zs, k)
+                if not merged and z.kind == kind and math.abs(z.price - price) <= w
+                    z.touches := z.touches + 1
+                    merged := true
+        if not merged
+            array.push(zs, Zone.new(kind, price, price + w, price - w, bar_index, 1, false, false))
+            int cnt = 0
+            int first = -1
+            for k = 0 to array.size(zs) - 1
+                Zone z = array.get(zs, k)
+                if z.kind == kind
+                    cnt += 1
+                    if first < 0
+                        first := k
+            if cnt > maxZ and first >= 0
+                array.remove(zs, first)
+
+// new confirmed major swings → zones (1 = support, -1 = resistance)
+majH = ta.pivothigh(hiSrc, swingLen, swingLen)
+majL = ta.pivotlow(loSrc, swingLen, swingLen)
+if not na(majH)
+    addZone(zones, -1, majH, zoneAtr * atr, maxZones)
+if not na(majL)
+    addZone(zones, 1, majL, zoneAtr * atr, maxZones)
+
+// Fibonacci anchors: confirmed major swings on real highs / lows
+fibPH = ta.pivothigh(high, swingLen, swingLen)
+fibPL = ta.pivotlow(low, swingLen, swingLen)
+var array<float> fhPx = array.new<float>()
+var array<int> fhIx = array.new<int>()
+var array<float> flPx = array.new<float>()
+var array<int> flIx = array.new<int>()
+if not na(fibPH)
+    array.push(fhPx, fibPH)
+    array.push(fhIx, bar_index - swingLen)
+    if array.size(fhPx) > 30
+        array.shift(fhPx)
+        array.shift(fhIx)
+if not na(fibPL)
+    array.push(flPx, fibPL)
+    array.push(flIx, bar_index - swingLen)
+    if array.size(flPx) > 30
+        array.shift(flPx)
+        array.shift(flIx)
+
+// minor structure: candle close beyond the last confirmed minor swing
+minH = ta.pivothigh(high, minorLen, minorLen)
+minL = ta.pivotlow(low, minorLen, minorLen)
+var float mH = na
+var bool mHBroken = true
+var int mHBar = na
+var float mL = na
+var bool mLBroken = true
+var int mLBar = na
+var int minorDir = 0
+if not na(minH)
+    mH := minH
+    mHBroken := false
+    mHBar := bar_index - minorLen
+if not na(minL)
+    mL := minL
+    mLBroken := false
+    mLBar := bar_index - minorLen
+bool bullBreak = false
+bool bearBreak = false
+bool bullChoch = false
+bool bearChoch = false
+float brkLvl = na
+int brkFrom = na
+if not na(mH) and not mHBroken and close > mH
+    bullBreak := true
+    bullChoch := minorDir == -1
+    minorDir := 1
+    mHBroken := true
+    brkLvl := mH
+    brkFrom := mHBar
+if not na(mL) and not mLBroken and close < mL
+    bearBreak := true
+    bearChoch := minorDir == 1
+    minorDir := -1
+    mLBroken := true
+    brkLvl := mL
+    brkFrom := mLBar
+
+// zone maintenance: reactions, flips (support ↔ resistance), removal after a second break
+if array.size(zones) > 0
+    for k = array.size(zones) - 1 to 0
+        Zone z = array.get(zones, k)
+        if z.born != bar_index
+            bool sup = z.kind == 1
+            bool broken = sup ? close < z.bot : close > z.top
+            if broken
+                if z.flipped
+                    array.remove(zones, k)
+                else
+                    z.kind := sup ? -1 : 1
+                    z.flipped := true
+                    z.inside := false
+                    z.touches := 1
+            else
+                bool touching = sup ? low <= z.top : high >= z.bot
+                if touching and not z.inside
+                    z.inside := true
+                if z.inside and (sup ? close > z.top : close < z.bot)
+                    z.inside := false
+                    z.touches := z.touches + 1
+
+// ───────────────────────────── Zone tests ─────────────────────────────
+var bool bAct = false
+var Zone bZone = na
+var int bStart = na
+var float bExt = na
+var bool bRej = false
+var bool bStrong = false
+var float bConf = na
+var bool sAct = false
+var Zone sZone = na
+var int sStart = na
+var float sExt = na
+var bool sRej = false
+var bool sStrong = false
+var float sConf = na
+bool evEnterSup = false
+bool evEnterRes = false
+
+if not bAct and bar_index > 0 and array.size(zones) > 0
+    Zone best = na
+    for k = 0 to array.size(zones) - 1
+        Zone z = array.get(zones, k)
+        if z.kind == 1 and z.born < bar_index and low <= z.top and close[1] > z.top and close >= z.bot
+            if na(best) or z.top > best.top
+                best := z
+    if not na(best)
+        bAct := true
+        bZone := best
+        bStart := bar_index
+        bExt := low
+        bRej := false
+        bStrong := false
+        bConf := not na(mH) and not mHBroken ? mH : na
+        evEnterSup := true
+if not sAct and bar_index > 0 and array.size(zones) > 0
+    Zone best = na
+    for k = 0 to array.size(zones) - 1
+        Zone z = array.get(zones, k)
+        if z.kind == -1 and z.born < bar_index and high >= z.bot and close[1] < z.bot and close <= z.top
+            if na(best) or z.bot < best.bot
+                best := z
+    if not na(best)
+        sAct := true
+        sZone := best
+        sStart := bar_index
+        sExt := high
+        sRej := false
+        sStrong := false
+        sConf := not na(mL) and not mLBroken ? mL : na
+        evEnterRes := true
+
+// ───────────────────────────── Evaluation → signals ─────────────────────────────
+bool buyCand = false
+int bGrade = 0
+float bEntry = na
+float bSl = na
+float bTp = na
+float bFibHi = na
+float bFibLo = na
+int bFibHiIx = na
+int bFibLoIx = na
+bool bChochF = false
+bool sellCand = false
+int sGrade = 0
+float sEntry = na
+float sSl = na
+float sTp = na
+float sFibHi = na
+float sFibLo = na
+int sFibHiIx = na
+int sFibLoIx = na
+bool sChochF = false
+string bWhy = ""
+string sWhy = ""
+
+gradeFor(bool strongZone, bool strongRej, bool m15ok, bool m5ok) =>
+    strongZone and strongRej and m15ok and m5ok ? 3 : m15ok or m5ok ? 2 : 1
+gradeOn(int g) =>
+    (g == 3 and showAplus) or (g == 2 and showA) or (g == 1 and showB)
+
+if bAct
+    Zone z = bZone
+    if close < z.bot or bar_index - bStart > testWindow
+        bAct := false
+    else
+        bExt := math.min(bExt, low)
+        float mid = (z.top + z.bot) / 2
+        bool wickRej = rangeSz > 0 and lowerWick / rangeSz >= 0.45 and close > mid
+        if wickRej or bullEngulf
+            bRej := true
+            if (rangeSz > 0 and lowerWick / rangeSz >= 0.6) or (bullEngulf and bodySz >= 0.8 * atr)
+                bStrong := true
+        if na(bConf)
+            bConf := not mHBroken or bullBreak ? mH : na
+        if bRej and not na(bConf) and close > bConf and close > z.top
+            bAct := false
+            // measured swing: the most recent confirmed major swing high formed before the test, above the confirmation level
+            float aPx = na
+            int aIx = na
+            int nA = array.size(fhPx)
+            if nA > 0
+                for k = nA - 1 to 0
+                    if na(aPx) and array.get(fhIx, k) < bStart and array.get(fhPx, k) > bConf
+                        aPx := array.get(fhPx, k)
+                        aIx := array.get(fhIx, k)
+            if not na(aPx) and aPx - bExt > 0
+                float span = aPx - bExt
+                float tp = isRetr ? bExt + 0.5 * span : close + 0.5 * span
+                float raw = math.min(bExt, z.bot) - slBufAtr * atr
+                float sl = math.min(raw, close - minSlAtr * atr)
+                float risk = close - sl
+                float reward = tp - close
+                if risk > 0 and risk <= maxSlAtr * atr and reward > 0 and reward / risk >= minRR and confirmed
+                    bool m15ok = not useM15 or m15Trend == 1
+                    bool m5ok = not useM5 or m5Trend == 1
+                    int g = gradeFor(z.touches >= 2 or z.flipped, bStrong, m15ok, m5ok)
+                    if gradeOn(g)
+                        buyCand := true
+                        bGrade := g
+                        bEntry := close
+                        bSl := sl
+                        bTp := tp
+                        bFibHi := aPx
+                        bFibLo := bExt
+                        bFibHiIx := aIx
+                        bFibLoIx := bStart
+                        bChochF := bullChoch
+                        bWhy := (z.flipped ? "Flipped support " : "Support ") + str.tostring(z.touches) + "× → " + (bStrong ? "strong " : "") + "rejection → " + (bullChoch ? "CHoCH" : "BOS")
+
+if sAct
+    Zone z = sZone
+    if close > z.top or bar_index - sStart > testWindow
+        sAct := false
+    else
+        sExt := math.max(sExt, high)
+        float mid = (z.top + z.bot) / 2
+        bool wickRej = rangeSz > 0 and upperWick / rangeSz >= 0.45 and close < mid
+        if wickRej or bearEngulf
+            sRej := true
+            if (rangeSz > 0 and upperWick / rangeSz >= 0.6) or (bearEngulf and bodySz >= 0.8 * atr)
+                sStrong := true
+        if na(sConf)
+            sConf := not mLBroken or bearBreak ? mL : na
+        if sRej and not na(sConf) and close < sConf and close < z.bot
+            sAct := false
+            float aPx = na
+            int aIx = na
+            int nA = array.size(flPx)
+            if nA > 0
+                for k = nA - 1 to 0
+                    if na(aPx) and array.get(flIx, k) < sStart and array.get(flPx, k) < sConf
+                        aPx := array.get(flPx, k)
+                        aIx := array.get(flIx, k)
+            if not na(aPx) and sExt - aPx > 0
+                float span = sExt - aPx
+                float tp = isRetr ? sExt - 0.5 * span : close - 0.5 * span
+                float raw = math.max(sExt, z.top) + slBufAtr * atr
+                float sl = math.max(raw, close + minSlAtr * atr)
+                float risk = sl - close
+                float reward = close - tp
+                if risk > 0 and risk <= maxSlAtr * atr and reward > 0 and reward / risk >= minRR and confirmed
+                    bool m15ok = not useM15 or m15Trend == -1
+                    bool m5ok = not useM5 or m5Trend == -1
+                    int g = gradeFor(z.touches >= 2 or z.flipped, sStrong, m15ok, m5ok)
+                    if gradeOn(g)
+                        sellCand := true
+                        sGrade := g
+                        sEntry := close
+                        sSl := sl
+                        sTp := tp
+                        sFibHi := sExt
+                        sFibLo := aPx
+                        sFibHiIx := sStart
+                        sFibLoIx := aIx
+                        sChochF := bearChoch
+                        sWhy := (z.flipped ? "Flipped resistance " : "Resistance ") + str.tostring(z.touches) + "× → " + (sStrong ? "strong " : "") + "rejection → " + (bearChoch ? "CHoCH" : "BOS")
+
+// nearest zones
+float nearSup = na
+float nearRes = na
+if array.size(zones) > 0
+    for k = 0 to array.size(zones) - 1
+        Zone z = array.get(zones, k)
+        if z.kind == 1 and z.price <= close and (na(nearSup) or z.price > nearSup)
+            nearSup := z.price
+        if z.kind == -1 and z.price >= close and (na(nearRes) or z.price < nearRes)
+            nearRes := z.price
+
+// ───────────────────────────── Trade engine & statistics ─────────────────────────────
+// One trade at a time; closed at the Fibonacci 50% TP or the SL. If both are touched in one candle → loss.
+var int tDir = 0
+var int tBar = na
+var int tTime = na
+var float tEntry = na
+var float tSL = na
+var float tTP = na
+var float tRisk = na
+var float tRR = na
+var int tGrade = 0
+var bool tLive = false
+var string tOutcome = ""
+var string tWhy = ""
+var float tFibHi = na
+var float tFibLo = na
+var int tFibHiIx = na
+var int tFibLoIx = na
+var float lastR = na
+var int nBuy = 0
+var int nSell = 0
+var int nClosed = 0
+var int nWin = 0
+var int nLoss = 0
+var float grossPos = 0.0
+var float grossNeg = 0.0
+var float netR = 0.0
+var float sumRR = 0.0
+var int consec = 0
+var int maxConsec = 0
+bool evTp = false
+bool evSl = false
+
+if tLive and bar_index > tBar
+    bool hitSl = tDir == 1 ? low <= tSL : high >= tSL
+    bool hitTp = tDir == 1 ? high >= tTP : low <= tTP
+    if hitSl
+        evSl := true
+        tLive := false
+        float r = -1.0 - costPts / tRisk
+        nClosed += 1
+        nLoss += 1
+        netR += r
+        grossNeg += -r
+        consec += 1
+        maxConsec := math.max(maxConsec, consec)
+        lastR := r
+        tOutcome := "LOSS · SL"
+    else if hitTp
+        evTp := true
+        tLive := false
+        float r = tRR - costPts / tRisk
+        nClosed += 1
+        nWin += 1
+        netR += r
+        if r >= 0
+            grossPos += r
+        else
+            grossNeg += -r
+        consec := 0
+        lastR := r
+        tOutcome := "WIN · Fib 50%"
+
+evBuy = buyCand and not sellCand and not tLive
+evSell = sellCand and not buyCand and not tLive
+if evBuy or evSell
+    tDir := evBuy ? 1 : -1
+    tBar := bar_index
+    tTime := time
+    tEntry := close
+    tSL := math.round_to_mintick(evBuy ? bSl : sSl)
+    tTP := math.round_to_mintick(evBuy ? bTp : sTp)
+    tRisk := math.abs(tEntry - tSL)
+    tRR := tRisk > 0 ? math.abs(tTP - tEntry) / tRisk : na
+    tGrade := evBuy ? bGrade : sGrade
+    tLive := true
+    tOutcome := "OPEN"
+    tWhy := evBuy ? bWhy : sWhy
+    tFibHi := evBuy ? bFibHi : sFibHi
+    tFibLo := evBuy ? bFibLo : sFibLo
+    tFibHiIx := evBuy ? bFibHiIx : sFibHiIx
+    tFibLoIx := evBuy ? bFibLoIx : sFibLoIx
+    sumRR += tRR
+    if evBuy
+        nBuy += 1
+    else
+        nSell += 1
+
+// ───────────────────────────── Text helpers ─────────────────────────────
+gradeTxt(int g) =>
+    g == 3 ? "A+" : g == 2 ? "A" : g == 1 ? "B" : "—"
+dirTxt(int d) =>
+    d == 1 ? "BULLISH" : d == -1 ? "BEARISH" : "NEUTRAL"
+fmtP(float p) =>
+    na(p) ? "—" : str.tostring(p, format.mintick)
+sgn(float x) =>
+    na(x) ? "—" : (x >= 0 ? "+" : "") + str.tostring(x, "#.##")
+pctTxt(int a, int b) =>
+    b > 0 ? str.tostring(100.0 * a / b, "#.0") + "%" : "—"
+methodTxt = isRetr ? "50% retracement" : "50% projected move"
+
+// ════════════════════════════════════════════════════════════════════════════════════════════════
+// Indicator layer: zones, Fibonacci, trade levels, dashboard, alerts
+// ════════════════════════════════════════════════════════════════════════════════════════════════
+G6 = "6 · Visuals"
+showZones = input.bool(true, "Support / resistance zones", group = G6)
+showFib = input.bool(true, "Fibonacci of the latest setup", group = G6)
+showLevels = input.bool(true, "Entry / SL / TP lines with prices", group = G6)
+showRZ = input.bool(true, "Shaded risk & reward zones", group = G6)
+structMode = input.string("CHoCH only", "Structure labels", options = ["CHoCH only", "BOS + CHoCH", "Off"], group = G6)
+showRej = input.bool(true, "Rejection & zone-test markers", group = G6)
+showCons = input.bool(true, "Consolidation shading", group = G6)
+consAtr = input.float(2.5, "Consolidation: 20-candle range ≤ × ATR", minval = 0.5, step = 0.25, group = G6)
+detailLbl = input.bool(false, "Prices inside the BUY/SELL label", group = G6)
+upCol = input.color(#16C784, "Bullish / support", group = G6)
+dnCol = input.color(#EA3943, "Bearish / resistance", group = G6)
+enCol = input.color(#F5C542, "Entry / Fib 50%", group = G6)
+G7 = "7 · Dashboard"
+showDash = input.bool(true, "Show dashboard", group = G7)
+dashSize = input.string("Small", "Size", options = ["Tiny", "Small", "Normal"], group = G7)
+EXT = 12
+
+delL(line l) =>
+    if not na(l)
+        line.delete(l)
+delB(box b) =>
+    if not na(b)
+        box.delete(b)
+delT(label l) =>
+    if not na(l)
+        label.delete(l)
+
+// consolidation: a tight 20-candle range
+isCons = ta.highest(high, 20) - ta.lowest(low, 20) <= consAtr * atr
+bgcolor(showCons and isCons ? color.new(#94A3B8, 93) : na, title = "Consolidation")
+
+// zone tests and rejections
+plotshape(showRej and confirmed and evEnterSup, "Price entering support", style = shape.circle, location = location.belowbar, color = color.new(upCol, 40), size = size.tiny)
+plotshape(showRej and confirmed and evEnterRes, "Price entering resistance", style = shape.circle, location = location.abovebar, color = color.new(dnCol, 40), size = size.tiny)
+plotshape(showRej and confirmed and bAct and bRej and not bRej[1], "Bullish rejection", style = shape.triangleup, location = location.belowbar, color = color.new(upCol, 20), size = size.tiny)
+plotshape(showRej and confirmed and sAct and sRej and not sRej[1], "Bearish rejection", style = shape.triangledown, location = location.abovebar, color = color.new(dnCol, 20), size = size.tiny)
+
+// structure labels
+showBos = structMode == "BOS + CHoCH"
+if structMode != "Off" and confirmed and (bullBreak or bearBreak) and not na(brkFrom)
+    bool isCh = bullBreak ? bullChoch : bearChoch
+    if isCh or showBos
+        color c = bullBreak ? upCol : dnCol
+        line.new(brkFrom, brkLvl, bar_index, brkLvl, color = color.new(c, 45), style = line.style_dotted)
+        label.new(math.round((brkFrom + bar_index) / 2), brkLvl, isCh ? "CHoCH" : "BOS", style = bullBreak ? label.style_label_down : label.style_label_up, color = color.new(color.black, 100), textcolor = c, size = size.tiny)
+
+// zones (redrawn on the last candle only, so they never pile up)
+var array<box> zoneBoxes = array.new<box>()
+if showZones and barstate.islast
+    while array.size(zoneBoxes) > 0
+        delB(array.pop(zoneBoxes))
+    if array.size(zones) > 0
+        for k = 0 to array.size(zones) - 1
+            Zone z = array.get(zones, k)
+            color c = z.kind == 1 ? upCol : dnCol
+            string t = (z.kind == 1 ? (z.flipped ? "R→S" : "S") : (z.flipped ? "S→R" : "R")) + " " + str.tostring(z.touches) + "×"
+            array.push(zoneBoxes, box.new(math.max(0, z.born - swingLen), z.top, bar_index + 5, z.bot, border_color = color.new(c, 55), bgcolor = color.new(c, z.touches >= 2 or z.flipped ? 80 : 90), text = t, text_size = size.tiny, text_color = color.new(c, 20), text_halign = text.align_right))
+
+// Fibonacci of the latest setup (0% = test extreme, 100% = swing origin; 50% highlighted)
+var array<line> fibLines = array.new<line>()
+var array<label> fibLabels = array.new<label>()
+if showFib and (evBuy or evSell)
+    while array.size(fibLines) > 0
+        delL(array.pop(fibLines))
+    while array.size(fibLabels) > 0
+        delT(array.pop(fibLabels))
+    bool up = evBuy
+    float hi = tFibHi
+    float lo = tFibLo
+    int x1 = math.min(tFibHiIx, tFibLoIx)
+    int x2 = bar_index + EXT
+    array<float> ratios = array.from(0.0, 0.236, 0.382, 0.5, 0.618, 0.786, 1.0)
+    if showExt
+        array.push(ratios, 1.272)
+        array.push(ratios, 1.618)
+    for r in ratios
+        float px = up ? lo + r * (hi - lo) : hi - r * (hi - lo)
+        bool half = r == 0.5
+        color c = half ? enCol : color.new(#94A3B8, 35)
+        array.push(fibLines, line.new(x1, px, x2, px, color = c, width = half ? 2 : 1, style = half ? line.style_solid : line.style_dashed))
+        array.push(fibLabels, label.new(x1, px, str.tostring(r * 100, "#.#") + "%  " + fmtP(px), style = label.style_label_right, color = color.new(color.black, 100), textcolor = c, size = size.tiny))
+    array.push(fibLabels, label.new(up ? tFibHiIx : tFibLoIx, up ? hi : lo, (up ? "Swing high " : "Swing low ") + fmtP(up ? hi : lo), style = up ? label.style_label_down : label.style_label_up, color = color.new(#334155, 10), textcolor = color.white, size = size.tiny))
+    array.push(fibLabels, label.new(up ? tFibLoIx : tFibHiIx, up ? lo : hi, (up ? "Swing low " : "Swing high ") + fmtP(up ? lo : hi), style = up ? label.style_label_up : label.style_label_down, color = color.new(#334155, 10), textcolor = color.white, size = size.tiny))
+
+// trade levels
+var line lnE = na
+var line lnS = na
+var line lnT = na
+var box bxR = na
+var box bxW = na
+var label lbE = na
+var label lbS = na
+var label lbT = na
+if evTp or evSl
+    delT(lbE)
+    delT(lbS)
+    delT(lbT)
+    if not na(lnE)
+        line.set_x2(lnE, bar_index)
+        line.set_x2(lnS, bar_index)
+        line.set_x2(lnT, bar_index)
+    if not na(bxR)
+        box.set_right(bxR, bar_index)
+        box.set_right(bxW, bar_index)
+    label.new(bar_index, evTp ? tTP : tSL, (evTp ? "TP Fib 50% ✓  " : "SL  ") + sgn(lastR) + "R", style = label.style_label_left, color = evTp ? upCol : dnCol, textcolor = color.white, size = size.tiny)
+    lnE := na
+    lnS := na
+    lnT := na
+    bxR := na
+    bxW := na
+    lbE := na
+    lbS := na
+    lbT := na
+if evBuy or evSell
+    bool isBuy = evBuy
+    int x2 = bar_index + EXT
+    if showRZ
+        bxR := box.new(bar_index, math.max(tEntry, tSL), x2, math.min(tEntry, tSL), border_color = color.new(dnCol, 100), bgcolor = color.new(dnCol, 85))
+        bxW := box.new(bar_index, math.max(tEntry, tTP), x2, math.min(tEntry, tTP), border_color = color.new(upCol, 100), bgcolor = color.new(upCol, 85))
+    if showLevels
+        lnE := line.new(bar_index, tEntry, x2, tEntry, color = enCol, width = 2)
+        lnS := line.new(bar_index, tSL, x2, tSL, color = dnCol, width = 2)
+        lnT := line.new(bar_index, tTP, x2, tTP, color = upCol, width = 2)
+        lbE := label.new(x2, tEntry, "ENTRY  " + fmtP(tEntry), style = label.style_label_left, color = enCol, textcolor = #0B0F17, size = size.tiny)
+        lbS := label.new(x2, tSL, "SL  " + fmtP(tSL), style = label.style_label_left, color = dnCol, textcolor = color.white, size = size.tiny)
+        lbT := label.new(x2, tTP, "TP Fib 50%  " + fmtP(tTP), style = label.style_label_left, color = upCol, textcolor = color.white, size = size.tiny)
+    string head = (isBuy ? "BUY " : "SELL ") + gradeTxt(tGrade)
+    string det = "Entry " + fmtP(tEntry) + "\nSL " + fmtP(tSL) + "\nTP (Fib " + methodTxt + ") " + fmtP(tTP) + "\nRR 1:" + str.tostring(tRR, "#.##") + "\n" + str.format_time(time, "yyyy-MM-dd HH:mm", syminfo.timezone) + "\n" + tWhy
+    label.new(bar_index, isBuy ? low : high, detailLbl ? head + "\n" + det : head, yloc = isBuy ? yloc.belowbar : yloc.abovebar, style = isBuy ? label.style_label_up : label.style_label_down, color = isBuy ? upCol : dnCol, textcolor = color.white, size = size.small, tooltip = head + "\n" + det)
+else if tLive and not na(lnE)
+    int x2 = bar_index + EXT
+    line.set_x2(lnE, x2)
+    line.set_x2(lnS, x2)
+    line.set_x2(lnT, x2)
+    label.set_x(lbE, x2)
+    label.set_x(lbS, x2)
+    label.set_x(lbT, x2)
+if tLive and not na(bxR) and not (evBuy or evSell)
+    box.set_right(bxR, bar_index + EXT)
+    box.set_right(bxW, bar_index + EXT)
+
+// ───────────────────────────── Dashboard ─────────────────────────────
+var table dash = table.new(position.top_right, 2, 21, bgcolor = color.new(#0B0F17, 8), frame_color = color.new(#334155, 30), frame_width = 1, border_color = color.new(#1E293B, 0), border_width = 1)
+ts = dashSize == "Tiny" ? size.tiny : dashSize == "Normal" ? size.normal : size.small
+dirCol(int d) =>
+    d == 1 ? upCol : d == -1 ? dnCol : color.gray
+row(int r, string k, string v, color vc) =>
+    table.cell(dash, 0, r, k, text_color = color.new(#CBD5E1, 0), text_size = ts, text_halign = text.align_left)
+    table.cell(dash, 1, r, v, text_color = vc, text_size = ts, text_halign = text.align_right)
+mktDir = m15Trend == minorDir ? m15Trend : minorDir
+
+if showDash and barstate.islast
+    table.cell(dash, 0, 0, "AURUM MSNR FIBONACCI SNIPER", text_color = enCol, text_size = ts, text_halign = text.align_left)
+    table.cell(dash, 1, 0, syminfo.ticker + " · " + timeframe.period, text_color = color.new(#CBD5E1, 0), text_size = ts, text_halign = text.align_right)
+    row(1, "Market direction", dirTxt(mktDir), dirCol(mktDir))
+    row(2, "M5 structure", dirTxt(m5Trend), dirCol(m5Trend))
+    row(3, "M15 trend", dirTxt(m15Trend), dirCol(m15Trend))
+    row(4, "Nearest support", fmtP(nearSup), upCol)
+    row(5, "Nearest resistance", fmtP(nearRes), dnCol)
+    row(6, "MSNR structure", minorDir == 1 ? "Bullish (higher swing broken)" : minorDir == -1 ? "Bearish (lower swing broken)" : "Undecided", dirCol(minorDir))
+    string testTxt = bAct ? "Testing support" + (bRej ? " · rejected" : "") : sAct ? "Testing resistance" + (sRej ? " · rejected" : "") : "No zone test"
+    row(7, "Zone test", testTxt, bAct ? upCol : sAct ? dnCol : color.gray)
+    float fib50 = na(tFibHi) ? na : (tFibHi + tFibLo) / 2
+    row(8, "Fib 50% (" + methodTxt + ")", isRetr ? fmtP(fib50) : fmtP(tTP), enCol)
+    string last = tDir == 0 ? "None yet" : (tDir == 1 ? "BUY " : "SELL ") + gradeTxt(tGrade) + " · " + str.format_time(tTime, "MM-dd HH:mm", syminfo.timezone)
+    row(9, "Latest signal", last, tDir == 1 ? upCol : tDir == -1 ? dnCol : color.gray)
+    row(10, "Status", tOutcome == "" ? "—" : tOutcome, str.startswith(tOutcome, "WIN") ? upCol : str.startswith(tOutcome, "LOSS") ? dnCol : enCol)
+    row(11, "Entry", fmtP(tEntry), enCol)
+    row(12, "Stop loss", fmtP(tSL), dnCol)
+    row(13, "Take profit (Fib 50%)", fmtP(tTP), upCol)
+    row(14, "Risk : reward", na(tRR) ? "—" : "1:" + str.tostring(tRR, "#.##"), color.new(#CBD5E1, 0))
+    row(15, "Signal quality", gradeTxt(tGrade), tGrade == 3 ? enCol : color.new(#CBD5E1, 0))
+    row(16, "Closed (buy / sell)", str.tostring(nClosed) + " (" + str.tostring(nBuy) + " / " + str.tostring(nSell) + " signals)", color.new(#CBD5E1, 0))
+    row(17, "Win rate (TP hit)", pctTxt(nWin, nClosed) + " · " + str.tostring(nWin) + "W / " + str.tostring(nLoss) + "L", nClosed > 0 and nWin * 2 >= nClosed ? upCol : dnCol)
+    string pf = grossNeg > 0 ? str.tostring(grossPos / grossNeg, "#.##") : grossPos > 0 ? "∞" : "—"
+    row(18, "Profit factor · net R", pf + " · " + sgn(netR) + "R", netR >= 0 ? upCol : dnCol)
+    row(19, "Avg R:R planned", nBuy + nSell > 0 ? "1:" + str.tostring(sumRR / (nBuy + nSell), "#.##") : "—", color.new(#CBD5E1, 0))
+    row(20, "Max losses in a row", str.tostring(maxConsec), maxConsec >= 5 ? dnCol : color.new(#CBD5E1, 0))
+
+// ───────────────────────────── Alerts ─────────────────────────────
+alertcondition(evBuy and tGrade == 3, "A+ BUY", "AURUM MSNR A+ BUY · {{ticker}} {{interval}} · close {{close}}")
+alertcondition(evSell and tGrade == 3, "A+ SELL", "AURUM MSNR A+ SELL · {{ticker}} {{interval}} · close {{close}}")
+alertcondition(evBuy and tGrade == 2, "A BUY", "AURUM MSNR A BUY · {{ticker}} {{interval}} · close {{close}}")
+alertcondition(evSell and tGrade == 2, "A SELL", "AURUM MSNR A SELL · {{ticker}} {{interval}} · close {{close}}")
+alertcondition(confirmed and evEnterSup, "Price entering support", "AURUM MSNR price entering support · {{ticker}} {{interval}}")
+alertcondition(confirmed and evEnterRes, "Price entering resistance", "AURUM MSNR price entering resistance · {{ticker}} {{interval}}")
+alertcondition(confirmed and bullBreak and not bullChoch, "Bullish BOS", "AURUM MSNR bullish BOS · {{ticker}} {{interval}}")
+alertcondition(confirmed and bearBreak and not bearChoch, "Bearish BOS", "AURUM MSNR bearish BOS · {{ticker}} {{interval}}")
+alertcondition(confirmed and bullChoch, "Bullish CHoCH", "AURUM MSNR bullish CHoCH · {{ticker}} {{interval}}")
+alertcondition(confirmed and bearChoch, "Bearish CHoCH", "AURUM MSNR bearish CHoCH · {{ticker}} {{interval}}")
+alertcondition(evTp, "Fibonacci 50% TP reached", "AURUM MSNR Fib 50% TP reached · {{ticker}} {{interval}}")
+alertcondition(evSl, "Stop loss reached", "AURUM MSNR stop loss reached · {{ticker}} {{interval}}")
+
+// Full details: create ONE alert with condition "Any alert() function call".
+tradeMsg = syminfo.ticker + " " + timeframe.period + " | " + (tDir == 1 ? "BUY" : "SELL") + " " + gradeTxt(tGrade) + " | Entry " + fmtP(tEntry) + " | SL " + fmtP(tSL) + " | TP (Fib " + methodTxt + ") " + fmtP(tTP) + " | RR 1:" + str.tostring(tRR, "#.##")
+if evBuy or evSell
+    alert("AURUM MSNR · NEW " + tradeMsg, alert.freq_once_per_bar_close)
+if evTp
+    alert("AURUM MSNR · Fib 50% TP reached · " + tradeMsg, alert.freq_once_per_bar_close)
+if evSl
+    alert("AURUM MSNR · STOP LOSS reached · " + tradeMsg, alert.freq_once_per_bar_close)
+if confirmed and evEnterSup
+    alert("AURUM MSNR · " + syminfo.ticker + " " + timeframe.period + " price entering support " + fmtP(bZone.bot) + "–" + fmtP(bZone.top), alert.freq_once_per_bar_close)
+if confirmed and evEnterRes
+    alert("AURUM MSNR · " + syminfo.ticker + " " + timeframe.period + " price entering resistance " + fmtP(sZone.bot) + "–" + fmtP(sZone.top), alert.freq_once_per_bar_close)
+if confirmed and (bullBreak or bearBreak)
+    alert("AURUM MSNR · " + syminfo.ticker + " " + timeframe.period + " " + (bullBreak ? "bullish " : "bearish ") + ((bullBreak ? bullChoch : bearChoch) ? "CHoCH" : "BOS") + " at " + fmtP(brkLvl), alert.freq_once_per_bar_close)
