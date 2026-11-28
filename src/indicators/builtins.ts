@@ -1,6 +1,7 @@
 import * as ta from './ta';
 import type { Bar } from '../market/types';
 import { emptyOutput, type IndicatorDef, type InputDef, type PlotOutput } from './types';
+import { DEFAULT_CRT, autoRangeSec, crtScan, type CrtModel } from './crt';
 
 const int = (id: string, label: string, def: number, min = 1, max = 1000): InputDef => ({ id, label, type: 'int', default: def, min, max, step: 1 });
 const float = (id: string, label: string, def: number, step = 0.1): InputDef => ({ id, label, type: 'float', default: def, step });
@@ -29,6 +30,15 @@ function src(bars: Bar[], s: unknown): number[] {
 }
 
 const line = (id: string, title: string, values: number[], color: string, pane: PlotOutput['pane'], extra: Partial<PlotOutput> = {}): PlotOutput => ({ id, title, values, color, style: 'line', pane, ...extra });
+
+/** Chart candle size in seconds: the most common gap between candles. */
+function chartTfSeconds(bars: Bar[]): number {
+  const count = new Map<number, number>();
+  for (let i = Math.max(1, bars.length - 200); i < bars.length; i++) { const d = bars[i].time - bars[i - 1].time; if (d > 0) count.set(d, (count.get(d) ?? 0) + 1); }
+  let best = 300, c = 0;
+  for (const [d, k] of count) if (k > c) { best = d; c = k; }
+  return best;
+}
 
 export const NO_VOLUME_NOTE = 'needs volume data — this XAU/USD spot feed provides none';
 
@@ -205,6 +215,66 @@ export const BUILTINS: IndicatorDef[] = [
       const o = emptyOutput(bars.length); const a = ta.adx(bars, len(p.length, 14));
       o.plots.push(line('adx', 'ADX', a.adx, '', 'separate'), line('plus', '+DI', a.plusDI, '', 'separate'), line('minus', '-DI', a.minusDI, '', 'separate'));
       o.hlines.push({ price: 25, title: '25', color: MUTED });
+      return o;
+    },
+  },
+  {
+    id: 'crt', name: 'CRT + TBS / TWS (1H·4H bias, 5m/15m entry)', shortName: 'CRT', overlay: true,
+    inputs: [
+      select('model', 'Entry model', 'TBS + TWS', ['TBS + TWS', 'TBS', 'TWS']),
+      select('bias', 'Bias', '1H + 4H', ['1H + 4H', '4H only', '1H only']),
+      select('range', 'CRT range candle', 'Auto', ['Auto', '1H', '4H']),
+      float('minRR', 'Minimum reward : risk', 2, 0.5),
+      int('confirm', 'TBS: candles to close back inside', 3, 1, 10),
+      float('buffer', 'SL buffer (× ATR)', 0.1, 0.05),
+      float('minRisk', 'Minimum SL distance (× ATR)', 0.5, 0.1),
+      bool('history', 'Show past setups', true),
+    ],
+    colors: { high: DOWN, low: UP },
+    compute: (bars, p) => {
+      const o = emptyOutput(bars.length);
+      if (bars.length < 30) { o.notes!.push('needs more candles'); return o; }
+      const tfSec = chartTfSeconds(bars);
+      if (tfSec > 3600) { o.notes!.push('use a 5m–1h chart (entries are on 5m / 15m)'); return o; }
+      const models: CrtModel[] = p.model === 'TBS' ? ['TBS'] : p.model === 'TWS' ? ['TWS'] : ['TBS', 'TWS'];
+      const rangeSec = p.range === '1H' ? 3600 : p.range === '4H' ? 14400 : autoRangeSec(tfSec);
+      const r = crtScan(bars, {
+        ...DEFAULT_CRT, tfSec, rangeSec, models,
+        bias: p.bias === '4H only' ? 'H4' : p.bias === '1H only' ? 'H1' : 'H1+H4',
+        minRR: n(p.minRR, 2), confirmBars: len(p.confirm, 3), slBufferAtr: n(p.buffer, 0.1), minRiskAtr: n(p.minRisk, 0.5),
+      });
+      o.plots.push(
+        line('high', `CRT high (${rangeSec === 3600 ? '1H' : '4H'})`, r.rangeHigh, '', 'overlay', { style: 'step', lineWidth: 1 }),
+        line('low', `CRT low (${rangeSec === 3600 ? '1H' : '4H'})`, r.rangeLow, '', 'overlay', { style: 'step', lineWidth: 1 }),
+      );
+      const last = bars.length - 1;
+      const shown = p.history === false ? r.signals.slice(-1) : r.signals;
+      for (const sg of shown) {
+        const buy = sg.side === 'BUY';
+        o.markers.push({ index: sg.index, position: buy ? 'belowBar' : 'aboveBar', shape: buy ? 'arrowUp' : 'arrowDown', color: buy ? UP : DOWN, text: `${sg.side} ${sg.model} 1:${sg.rr.toFixed(1)}` });
+        if (sg.outcome) o.markers.push({ index: sg.outcome.index, position: sg.outcome.result === 'tp' ? (buy ? 'aboveBar' : 'belowBar') : (buy ? 'belowBar' : 'aboveBar'), shape: 'circle', color: sg.outcome.result === 'tp' ? UP : DOWN, text: sg.outcome.result.toUpperCase() });
+      }
+      for (const sg of r.signals) {
+        (sg.side === 'BUY' ? o.signals.long : o.signals.short)[sg.index] = true;
+        o.signals.sl[sg.index] = sg.sl; o.signals.tp[sg.index] = sg.tp;
+        o.alerts.push({ index: sg.index, message: `CRT ${sg.model} ${sg.side} · entry ${sg.entry.toFixed(2)} · SL ${sg.sl.toFixed(2)} · TP ${sg.tp.toFixed(2)} (1:${sg.rr.toFixed(2)})` });
+      }
+      const arrow = (b: string) => (b === 'bullish' ? '▲' : b === 'bearish' ? '▼' : '–');
+      const biasTxt = `bias 4H ${arrow(r.biasH4[last])} 1H ${arrow(r.biasH1[last])}`;
+      // The latest setup stays on the chart (entry / SL / TP lines) until it reaches TP or SL.
+      const live = r.signals.length ? r.signals[r.signals.length - 1] : null;
+      if (live && !live.outcome) {
+        o.hlines.push(
+          { price: live.entry, title: `${live.side} entry ${live.entry.toFixed(2)}`, color: GOLD },
+          { price: live.sl, title: `SL ${live.sl.toFixed(2)}`, color: DOWN },
+          { price: live.tp, title: `TP ${live.tp.toFixed(2)} (1:${live.rr.toFixed(1)})`, color: UP },
+        );
+        o.notes!.push(`${live.side} ${live.model} · entry ${live.entry.toFixed(2)} · SL ${live.sl.toFixed(2)} · TP ${live.tp.toFixed(2)} (1:${live.rr.toFixed(1)}) · ${biasTxt}`);
+      } else {
+        const done = r.signals.filter((x) => x.outcome);
+        const wins = done.filter((x) => x.outcome!.result === 'tp').length;
+        o.notes!.push(`no open setup · ${biasTxt}${done.length ? ` · past: ${wins} TP / ${done.length - wins} SL` : ''}`);
+      }
       return o;
     },
   },

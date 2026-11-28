@@ -32,6 +32,7 @@ import { ChartLegend } from './ChartLegend';
 import { LastPriceTag } from './LastPriceTag';
 import { sessionTint } from './sessions';
 import { providerLabel } from '../market/providers/labels';
+import { barIndexAtTime, clampCursor, followRange, resumeCursor } from './replay';
 
 interface Props {
   index: number;
@@ -142,6 +143,13 @@ export function ChartPane({ index, active, highlight = false, onActivate, onEdit
   const [replay, setReplay] = useState<{ mode: 'off' | 'pick' | 'on'; cursor: number; playing: boolean; speed: number }>({ mode: 'off', cursor: 0, playing: false, speed: 1 });
   const replayRef = useRef(replay);
   replayRef.current = replay;
+  /** close time of the candle last shown in replay; lets replay survive a timeframe change */
+  const replayEndRef = useRef<number | null>(null);
+  /** next cursor change is the start of a replay: position the candle at ~80 % of the view */
+  const replayEnterRef = useRef(false);
+  const prevReplayMode = useRef(replay.mode);
+  const pickDown = useRef<{ x: number; y: number; id: number } | null>(null);
+  const [replayBarH, setReplayBarH] = useState(0);
 
   const tf = useMemo(() => getTimeframe(cfg.tf), [cfg.tf]);
   const tfRef = useRef(tf);
@@ -181,13 +189,8 @@ export function ChartPane({ index, active, highlight = false, onActivate, onEdit
     chartRef.current = chart;
     // Faint centred watermark behind the candles (text / colour / size applied by an effect below).
     watermarkRef.current = createTextWatermark(chart.panes()[0], { visible: false, horzAlign: 'center', vertAlign: 'center', lines: [] });
-    chart.subscribeClick((p) => {
-      const r = replayRef.current;
-      if (r.mode === 'pick' && p.logical != null) {
-        const cursor = Math.max(10, Math.min(barsRef.current.length - 1, Math.round(p.logical as number)));
-        setReplay({ mode: 'on', cursor, playing: false, speed: r.speed });
-        return;
-      }
+    chart.subscribeClick(() => {
+      if (replayRef.current.mode === 'pick') return; // picking uses pointer events (same for touch and mouse)
       if (useDrawings.getState().tool === 'cursor') useDrawings.getState().select(null);
     });
     return () => {
@@ -501,7 +504,9 @@ export function ChartPane({ index, active, highlight = false, onActivate, onEdit
     setLoading(true);
     setError(null);
     setEmpty(false);
-    setReplay((r) => ({ ...r, mode: 'off', playing: false }));
+    // Replay survives a timeframe change: continue at the same moment on the new candles.
+    const resumeAt = replayRef.current.mode === 'on' ? replayEndRef.current : null;
+    setReplay((r) => ({ ...r, mode: resumeAt != null ? 'on' : r.mode === 'pick' ? 'pick' : 'off', playing: false }));
     barsRef.current = [];
     if (!source || !feed.hasCandles) {
       // No source, or a quote-only source: show an explicit state instead of simulated candles.
@@ -514,8 +519,23 @@ export function ChartPane({ index, active, highlight = false, onActivate, onEdit
       if (cancelled) return;
       barsRef.current = bars;
       setEmpty(bars.length === 0);
+      if (resumeAt != null) {
+        const resumed = resumeCursor(bars, resumeAt, tfRef.current.seconds);
+        const next = resumed != null ? { ...replayRef.current, mode: 'on' as const, cursor: resumed, playing: false } : { ...replayRef.current, mode: 'off' as const, playing: false };
+        replayRef.current = next; // displayBars() reads the ref: never flash future candles
+        replayEnterRef.current = resumed != null;
+        setReplay(next);
+      }
       applyMain();
       showLatest(true);
+      if (replayRef.current.mode === 'on') {
+        const c = replayRef.current.cursor;
+        const ts = chartRef.current?.timeScale();
+        const r = ts ? followRange(ts.getVisibleLogicalRange(), c, true) : null;
+        if (r && ts) ts.setVisibleLogicalRange(r);
+        replayEnterRef.current = false;
+        replayEndRef.current = bars[c] ? bars[c].time + tfRef.current.seconds : replayEndRef.current;
+      }
       setLoading(false);
       runIndicators();
       bump((x) => x + 1);
@@ -599,11 +619,64 @@ export function ChartPane({ index, active, highlight = false, onActivate, onEdit
 
   // ---------- replay ----------
   useEffect(() => {
+    const was = prevReplayMode.current;
+    prevReplayMode.current = replay.mode;
+    if (replay.mode === 'pick' || (replay.mode === 'off' && was !== 'on')) return; // nothing on screen changes
     applyMain();
     runIndicators();
-    if (replay.mode === 'off' && barsRef.current.length) showLatest(false);
+    if (replay.mode === 'off') { replayEndRef.current = null; if (barsRef.current.length) showLatest(false); return; }
+    const b = barsRef.current[replay.cursor];
+    if (b) replayEndRef.current = b.time + tfRef.current.seconds;
+    const ts = chartRef.current?.timeScale();
+    const next = ts ? followRange(ts.getVisibleLogicalRange(), replay.cursor, replayEnterRef.current) : null;
+    replayEnterRef.current = false;
+    if (next && ts) ts.setVisibleLogicalRange(next);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [replay.mode, replay.cursor]);
+
+  /** Start replay at a bar index (that candle is the last one on screen). */
+  const startReplayAt = useCallback((index: number) => {
+    const n = barsRef.current.length;
+    if (!n) return;
+    replayEnterRef.current = true;
+    setReplay((r) => ({ ...r, mode: 'on', cursor: clampCursor(index, n), playing: false }));
+  }, []);
+
+  /** Pick mode: a tap / click (not a drag) on the chart chooses the start candle by its time. */
+  const onPickUp = (e: React.PointerEvent) => {
+    const down = pickDown.current;
+    pickDown.current = null;
+    if (replayRef.current.mode !== 'pick' || !down || down.id !== e.pointerId) return;
+    if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 10) return; // that was a pan
+    if ((e.target as HTMLElement).closest('button')) return; // banner buttons
+    const el = containerRef.current, chart = chartRef.current;
+    if (!el || !chart) return;
+    const box = el.getBoundingClientRect();
+    const x = e.clientX - box.left;
+    if (x < 0 || x > box.width - chart.priceScale('right').width() || e.clientY < box.top || e.clientY > box.bottom) return;
+    const ts = chart.timeScale();
+    const time = ts.coordinateToTime(x) as number | null;
+    const bars = barsRef.current;
+    let i = time != null ? barIndexAtTime(bars, time) : -1;
+    if (i < 0) { const l = ts.coordinateToLogical(x); i = l == null ? bars.length - 1 : Math.round(l as number); }
+    startReplayAt(i);
+  };
+
+  // Keyboard (desktop): Space play/pause, arrow keys one candle, Esc exit.
+  useEffect(() => {
+    if (replay.mode !== 'on' || !active) return;
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(el.tagName))) return;
+      const n = barsRef.current.length;
+      if (e.key === ' ') { e.preventDefault(); setReplay((r) => ({ ...r, playing: !r.playing })); }
+      else if (e.key === 'ArrowRight') { e.preventDefault(); setReplay((r) => ({ ...r, playing: false, cursor: clampCursor(r.cursor + 1, n) })); }
+      else if (e.key === 'ArrowLeft') { e.preventDefault(); setReplay((r) => ({ ...r, playing: false, cursor: clampCursor(r.cursor - 1, n) })); }
+      else if (e.key === 'Escape') setReplay((r) => ({ ...r, mode: 'off', playing: false }));
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [replay.mode, active]);
 
   useEffect(() => {
     if (!replay.playing || replay.mode !== 'on') return;
@@ -644,8 +717,10 @@ export function ChartPane({ index, active, highlight = false, onActivate, onEdit
   const colors = useMemo(() => chartColors(), [theme]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <div className={`relative h-full w-full overflow-hidden bg-ink-950 ${active && highlight ? 'ring-1 ring-inset ring-gold-500/40' : ''}`} onPointerDownCapture={onActivate}>
-      <div ref={containerRef} className="absolute inset-0" />
+    <div className={`relative h-full w-full overflow-hidden bg-ink-950 ${active && highlight ? 'ring-1 ring-inset ring-gold-500/40' : ''}`} onPointerDownCapture={(e) => { onActivate(); if (replayRef.current.mode === 'pick') pickDown.current = { x: e.clientX, y: e.clientY, id: e.pointerId }; }}
+      onPointerUpCapture={onPickUp}>
+      {/* In replay the chart ends above the control bar so the newest candles are never hidden behind it. */}
+      <div ref={containerRef} className="absolute inset-x-0 top-0" style={{ bottom: replay.mode === 'on' ? replayBarH : 0 }} />
       {chartReady && (
         <DrawingLayer
           chart={chartReady.chart}
@@ -736,7 +811,8 @@ export function ChartPane({ index, active, highlight = false, onActivate, onEdit
 
       {replay.mode === 'pick' && (
         <div className="animate-in absolute inset-x-3 top-12 z-30 mx-auto flex max-w-sm items-center gap-3 rounded-2xl bg-gold-500 px-4 py-3 text-sm font-medium text-obsidian shadow-2xl">
-          <span className="min-w-0 flex-1 leading-snug">Tap the candle where replay should start</span>
+          <span className="min-w-0 flex-1 leading-snug">Tap the candle where replay should start<span className="block text-[11px] font-normal opacity-75">Drag the chart to go further back</span></span>
+          <button className="h-10 shrink-0 rounded-xl bg-ink-950/15 px-3 text-xs font-semibold transition-transform active:scale-95 md:h-8" onClick={() => startReplayAt(barsRef.current.length - 101)}>100 back</button>
           <button className="h-10 shrink-0 rounded-xl bg-ink-950/15 px-3 text-xs font-semibold transition-transform active:scale-95 md:h-8" onClick={() => setReplay((r) => ({ ...r, mode: 'off' }))}>Cancel</button>
         </div>
       )}
@@ -745,10 +821,11 @@ export function ChartPane({ index, active, highlight = false, onActivate, onEdit
           playing={replay.playing}
           speed={replay.speed}
           label={bars[bars.length - 1] ? fmtDate(bars[bars.length - 1].time, tz) + ' ' + fmtTime(bars[bars.length - 1].time, tz) : ''}
+          onHeight={setReplayBarH}
           canBack={replay.cursor > 10}
           canForward={replay.cursor < barsRef.current.length - 1}
           onTogglePlay={() => setReplay((r) => ({ ...r, playing: !r.playing }))}
-          onStep={(n) => setReplay((r) => ({ ...r, playing: false, cursor: Math.max(10, Math.min(barsRef.current.length - 1, r.cursor + n)) }))}
+          onStep={(n) => setReplay((r) => ({ ...r, playing: false, cursor: clampCursor(r.cursor + n, barsRef.current.length) }))}
           onSpeed={(speed) => setReplay((r) => ({ ...r, speed }))}
           onExit={() => setReplay((r) => ({ ...r, mode: 'off', playing: false }))}
         />
@@ -762,13 +839,22 @@ const STEP_PRESETS = [1, 5, 10, 20, 50];
 const SKELETON_BARS = [38, 52, 44, 61, 48, 57, 70, 63, 55, 66, 74, 60, 68, 79, 72, 64, 58, 69, 77, 83, 71, 66, 75, 62];
 
 /** Replay controls: jump back / forward by a chosen number of candles, play, speed, exit. */
-function ReplayBar(p: { playing: boolean; speed: number; label: string; canBack: boolean; canForward: boolean; onTogglePlay: () => void; onStep: (n: number) => void; onSpeed: (s: number) => void; onExit: () => void }) {
+function ReplayBar(p: { onHeight: (h: number) => void; playing: boolean; speed: number; label: string; canBack: boolean; canForward: boolean; onTogglePlay: () => void; onStep: (n: number) => void; onSpeed: (s: number) => void; onExit: () => void }) {
   const [step, setStep] = useState<number>(() => { try { return Number(localStorage.getItem('xau-replay-step')) || 5; } catch { return 5; } });
   const [custom, setCustom] = useState(false);
   const choose = (n: number) => { const v = Math.max(1, Math.min(1000, Math.round(n) || 1)); setStep(v); try { localStorage.setItem('xau-replay-step', String(v)); } catch { /* private mode */ } };
+  const boxRef = useRef<HTMLDivElement>(null);
+  const { onHeight } = p;
+  useEffect(() => {
+    const el = boxRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => onHeight(Math.ceil(el.offsetHeight) + 18));
+    ro.observe(el);
+    return () => { ro.disconnect(); onHeight(0); };
+  }, [onHeight]);
   const btn = 'flex h-10 min-w-[64px] items-center justify-center gap-1 rounded-xl bg-white/[0.06] px-3 text-sm font-semibold text-ink-100 transition-all active:scale-95 disabled:opacity-30';
   return (
-    <div className="animate-in absolute inset-x-2 bottom-3 z-30 mx-auto max-w-md rounded-2xl border border-white/10 bg-ink-850/95 p-2.5 shadow-2xl backdrop-blur-xl">
+    <div ref={boxRef} className="animate-in absolute inset-x-2 bottom-3 z-30 mx-auto max-w-md rounded-2xl border border-white/10 bg-ink-850/95 p-2.5 shadow-2xl backdrop-blur-xl">
       <div className="flex items-center gap-2">
         <button className={btn} disabled={!p.canBack} onClick={() => p.onStep(-step)} title={`Back ${step} candles`}><ChevronsLeft size={18} />{step}</button>
         <button className="flex h-10 w-12 shrink-0 items-center justify-center rounded-xl bg-gold-500 text-obsidian transition-all active:scale-95" onClick={p.onTogglePlay} title={p.playing ? 'Pause' : 'Play'}>{p.playing ? <Pause size={18} /> : <Play size={18} />}</button>

@@ -5,6 +5,8 @@
  */
 import { crossover, crossunder } from '../indicators/ta';
 import { runScript } from '../indicators/runtime';
+import { DEFAULT_CRT, autoRangeSec, crtScan, type CrtModel } from '../indicators/crt';
+import { TF_SECONDS } from './config';
 import type { AnalysisContext } from './context';
 import { fairValueGaps, inZone, inducement, isDisplacement, orderBlocks, premiumDiscount, supplyDemand } from './smc';
 import type { AnalysisTf, Bias, Candidate, Level, Side, Zone } from './types';
@@ -391,7 +393,49 @@ export const rsiDivergence: StrategyDef = {
   },
 };
 
-export const BUILTIN_AI_STRATEGIES: StrategyDef[] = [emaStochCci, smcStrategy, mtfTrend, trendContinuation, reversalStrategy, breakoutStrategy, breakoutRetest, sweepReversal, srRejection, emaPullback, rsiDivergence];
+/**
+ * CRT + TBS / TWS: 4H and 1H bias, CRT range = previous 1H candle (5m entries) or 4H candle (15m entries),
+ * entry when the range low/high is swept and price closes back inside (body sweep = TBS, wick sweep = TWS).
+ * SL beyond the sweep, TP at the other side of the range; only setups with reward : risk >= the configured minimum.
+ */
+function crtStrategy(model: CrtModel): StrategyDef {
+  const word = model === 'TBS' ? 'body' : 'wick';
+  return {
+    id: `crt_${model.toLowerCase()}`,
+    name: `CRT + ${model}`,
+    description: `4H + 1H bias; previous 1H (5m) or 4H (15m) candle range; ${word} sweep of the range ${model === 'TBS' ? 'then a close back inside' : 'with the body closing inside'}; SL beyond the sweep, TP at the opposite side of the range, RR ≥ minimum.`,
+    evaluate(ctx, side) {
+      const bars = ctx.entry.bars, n = bars.length, i = n - 1;
+      if (n < 60) return null;
+      const tfSec = TF_SECONDS[ctx.entryTf];
+      if (tfSec > 900) return null;
+      const rangeSec = autoRangeSec(tfSec);
+      const r = crtScan(bars, { ...DEFAULT_CRT, tfSec, rangeSec, models: [model], bias: 'H1+H4', minRR: ctx.cfg.minRR, slBufferAtr: Math.max(0.05, ctx.cfg.slBufferAtr) }, { h1: ctx.bars.H1, h4: ctx.bars.H4 });
+      const buy = side === 'BUY';
+      const want = buy ? 'bullish' : 'bearish';
+      const lb = ctx.cfg.triggerLookback;
+      const sig = [...r.signals].reverse().find((x) => x.side === side && x.index >= i - lb + 1);
+      const rangeName = rangeSec === 3600 ? '1H' : '4H';
+      const hi = r.rangeHigh[i], lo = r.rangeLow[i];
+      const level = buy ? lo : hi;
+      // was the level taken during the current range period?
+      let swept = false;
+      if (Number.isFinite(level)) for (let q = i; q >= 0 && r.rangeHigh[q] === hi && r.rangeLow[q] === lo; q--) if (buy ? bars[q].low < level : bars[q].high > level) { swept = true; break; }
+      return mk(side, this.id, this.name, ctx, [
+        { label: `4H bias ${want}`, met: r.biasH4[i] === want, mandatory: true, detail: `4H ${r.biasH4[i]} (CRT sweep / breakout of the previous 4H candle, else side of the 4H EMA 20)` },
+        { label: `1H bias ${want}`, met: r.biasH1[i] === want, mandatory: true, detail: `1H ${r.biasH1[i]}` },
+        { label: `Previous ${rangeName} candle ${buy ? 'low' : 'high'} swept`, met: swept || !!sig, mandatory: true, detail: Number.isFinite(level) ? `CRT range ${fmt(lo)} – ${fmt(hi)}; ${buy ? 'low' : 'high'} ${fmt(level)}` : `no closed ${rangeName} range yet` },
+        { label: model === 'TBS' ? 'TBS: body closed beyond, then a close back inside the range' : 'TWS: wick beyond the level, body closed inside the range', met: !!sig, mandatory: true, detail: sig ? `${sig.model} on the candle closing ${fmt(sig.entry)}` : `no ${model} confirmation in the last ${lb} candle(s)` },
+        { label: `Reward : risk to the opposite side of the range ≥ ${ctx.cfg.minRR}`, met: !!sig, mandatory: true, detail: sig ? `entry ${fmt(sig.entry)}, SL ${fmt(sig.sl)}, TP ${fmt(sig.tp)} → 1:${fmt(sig.rr)}` : 'no qualifying setup' },
+      ], sig ? { sl: sig.sl, tp: sig.tp, triggerTime: sig.time } : {});
+    },
+  };
+}
+
+export const crtTbs = crtStrategy('TBS');
+export const crtTws = crtStrategy('TWS');
+
+export const BUILTIN_AI_STRATEGIES: StrategyDef[] = [emaStochCci, smcStrategy, mtfTrend, trendContinuation, reversalStrategy, breakoutStrategy, breakoutRetest, sweepReversal, srRejection, emaPullback, rsiDivergence, crtTbs, crtTws];
 
 
 /** Strategy D: a saved XTS strategy script (existing runtime) evaluated on the entry timeframe. */

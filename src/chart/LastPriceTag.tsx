@@ -34,7 +34,8 @@ export function LastPriceTag({ chart, series, getLastBar, tf, digits, up, down, 
   useEffect(() => {
     let raf = 0;
     let disposed = false;
-    const prev = { y: NaN, w: NaN, price: '', cd: '', color: '', visible: false };
+    // cd starts as a value a countdown never has, so the first frame always writes it (clears a stale countdown when replay starts)
+    const prev = { y: NaN, w: NaN, price: '', cd: '-', color: '', visible: false };
     let lineColor = '';
     const hide = (el: HTMLDivElement) => { if (prev.visible) { el.style.visibility = 'hidden'; prev.visible = false; } };
 

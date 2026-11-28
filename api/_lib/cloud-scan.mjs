@@ -951,7 +951,9 @@ var DEFAULT_AI_CONFIG = {
     sweep_reversal: { enabled: true },
     sr_rejection: { enabled: true },
     ema_pullback: { enabled: true },
-    rsi_divergence: { enabled: true }
+    rsi_divergence: { enabled: true },
+    crt_tbs: { enabled: true },
+    crt_tws: { enabled: true }
   },
   periods: { emaFast: 12, emaSlow: 26, stochK: 5, stochSmooth: 3, stochD: 3, cci: 14, atr: 14, rsi: 14, adx: 14 },
   swingLookback: 3,
@@ -1404,6 +1406,159 @@ ${code}
   return { meta, output: out, logs };
 }
 
+// src/indicators/crt.ts
+var DEFAULT_CRT = { models: ["TBS", "TWS"], bias: "H1+H4", minRR: 2, confirmBars: 3, slBufferAtr: 0.1, minRiskAtr: 0.5 };
+function aggregate(bars, sec) {
+  const out = [];
+  for (const b of bars) {
+    const start = Math.floor(b.time / sec) * sec;
+    const last = out[out.length - 1];
+    if (last && last.time === start) {
+      last.high = Math.max(last.high, b.high);
+      last.low = Math.min(last.low, b.low);
+      last.close = b.close;
+    } else
+      out.push({ time: start, open: b.open, high: b.high, low: b.low, close: b.close });
+  }
+  return out;
+}
+function lastClosed(htf, sec, t) {
+  let lo = 0, hi = htf.length - 1, ans = -1;
+  while (lo <= hi) {
+    const m2 = lo + hi >> 1;
+    if (htf[m2].time + sec <= t) {
+      ans = m2;
+      lo = m2 + 1;
+    } else
+      hi = m2 - 1;
+  }
+  return ans;
+}
+function htfBias(htf, k, ema20) {
+  if (k < 1)
+    return "neutral";
+  const c1 = htf[k - 1], c2 = htf[k];
+  if (c2.low < c1.low && c2.close > c1.low && c2.close <= c1.high)
+    return "bullish";
+  if (c2.high > c1.high && c2.close < c1.high && c2.close >= c1.low)
+    return "bearish";
+  if (c2.close > c1.high)
+    return "bullish";
+  if (c2.close < c1.low)
+    return "bearish";
+  const e = ema20[k];
+  if (!Number.isFinite(e))
+    return "neutral";
+  return c2.close > e ? "bullish" : c2.close < e ? "bearish" : "neutral";
+}
+function biasOk(p, side, h1, h4) {
+  const want2 = side === "BUY" ? "bullish" : "bearish";
+  if (p.bias === "H1")
+    return h1 === want2;
+  if (p.bias === "H4")
+    return h4 === want2;
+  return h1 === want2 && h4 === want2;
+}
+function crtScan(bars, p, htf) {
+  const n2 = bars.length;
+  const res = { signals: [], rangeHigh: new Array(n2).fill(NaN), rangeLow: new Array(n2).fill(NaN), biasH1: new Array(n2).fill("neutral"), biasH4: new Array(n2).fill("neutral") };
+  if (n2 < 3)
+    return res;
+  const h1 = htf?.h1?.length ? htf.h1 : aggregate(bars, 3600);
+  const h4 = htf?.h4?.length ? htf.h4 : aggregate(bars, 14400);
+  const rangeBars = p.rangeSec === 14400 ? h4 : p.rangeSec === 3600 ? h1 : aggregate(bars, p.rangeSec);
+  const e1 = ema(h1.map((b) => b.close), 20), e4 = ema(h4.map((b) => b.close), 20);
+  const a = atr(bars, 14);
+  const models = new Set(p.models);
+  const used = /* @__PURE__ */ new Set();
+  const bodyOut = /* @__PURE__ */ new Map();
+  for (let i = 0; i < n2; i++) {
+    const b = bars[i];
+    const closeT = b.time + p.tfSec;
+    const r2 = lastClosed(rangeBars, p.rangeSec, b.time);
+    const k1 = lastClosed(h1, 3600, closeT), k4 = lastClosed(h4, 14400, closeT);
+    const bH1 = htfBias(h1, k1, e1), bH4 = htfBias(h4, k4, e4);
+    res.biasH1[i] = bH1;
+    res.biasH4[i] = bH4;
+    if (r2 < 0)
+      continue;
+    const R = rangeBars[r2];
+    if (b.time >= R.time + 2 * p.rangeSec)
+      continue;
+    res.rangeHigh[i] = R.high;
+    res.rangeLow[i] = R.low;
+    const atrNow = a[i];
+    if (!(atrNow > 0) || !(R.high > R.low) || goldClosed(b.time))
+      continue;
+    for (const side of ["BUY", "SELL"]) {
+      const key = `${R.time}|${side}`;
+      if (used.has(key))
+        continue;
+      const buy = side === "BUY";
+      const level = buy ? R.low : R.high;
+      const bodyBeyond = buy ? Math.max(b.open, b.close) < level : Math.min(b.open, b.close) > level;
+      if (bodyBeyond && !bodyOut.has(key))
+        bodyOut.set(key, i);
+      let model = null;
+      const closesInside = buy ? b.close > level && b.close < R.high : b.close < level && b.close > R.low;
+      if (closesInside) {
+        const j = bodyOut.get(key);
+        if (models.has("TBS") && j != null && j < i && i - j <= p.confirmBars)
+          model = "TBS";
+        else if (models.has("TWS") && (buy ? b.low < level && Math.min(b.open, b.close) >= level : b.high > level && Math.max(b.open, b.close) <= level) && j == null)
+          model = "TWS";
+      }
+      if (!closesInside && bodyOut.has(key) && i - bodyOut.get(key) > p.confirmBars) {
+        used.add(key);
+        continue;
+      }
+      if (!model)
+        continue;
+      if (!biasOk(p, side, bH1, bH4))
+        continue;
+      const periodStart = R.time + p.rangeSec;
+      let ext = buy ? Infinity : -Infinity;
+      for (let q = i; q >= 0 && bars[q].time >= periodStart; q--)
+        ext = buy ? Math.min(ext, bars[q].low) : Math.max(ext, bars[q].high);
+      const entry = b.close;
+      const minRisk = p.minRiskAtr * atrNow;
+      const sl = buy ? Math.min(ext - p.slBufferAtr * atrNow, entry - minRisk) : Math.max(ext + p.slBufferAtr * atrNow, entry + minRisk);
+      const tp = buy ? R.high : R.low;
+      const risk = Math.abs(entry - sl);
+      const reward = buy ? tp - entry : entry - tp;
+      if (!(risk > 0) || !(reward > 0))
+        continue;
+      const rr = reward / risk;
+      used.add(key);
+      if (rr < p.minRR)
+        continue;
+      res.signals.push({ index: i, time: b.time, side, model, entry, sl, tp, rr, rangeHigh: R.high, rangeLow: R.low, rangeTime: R.time, biasH1: bH1, biasH4: bH4 });
+    }
+  }
+  for (const s of res.signals) {
+    const buy = s.side === "BUY";
+    for (let q = s.index + 1; q < n2; q++) {
+      const c = bars[q];
+      const hitSl = buy ? c.low <= s.sl : c.high >= s.sl;
+      const hitTp = buy ? c.high >= s.tp : c.low <= s.tp;
+      if (hitSl) {
+        s.outcome = { result: "sl", index: q };
+        break;
+      }
+      if (hitTp) {
+        s.outcome = { result: "tp", index: q };
+        break;
+      }
+    }
+  }
+  return res;
+}
+function goldClosed(t) {
+  const d2 = new Date(t * 1e3), day = d2.getUTCDay(), h2 = d2.getUTCHours();
+  return day === 6 || day === 5 && h2 >= 21 || day === 0 && h2 < 22;
+}
+var autoRangeSec = (tfSec) => tfSec <= 300 ? 3600 : 14400;
+
 // src/ai/strategies.ts
 var fmt2 = (v, d2 = 2) => Number.isFinite(v) ? v.toFixed(d2) : "n/a";
 function recentCross(a, b, n2, dir) {
@@ -1774,7 +1929,49 @@ var rsiDivergence = {
     ]);
   }
 };
-var BUILTIN_AI_STRATEGIES = [emaStochCci, smcStrategy, mtfTrend, trendContinuation, reversalStrategy, breakoutStrategy, breakoutRetest, sweepReversal, srRejection, emaPullback, rsiDivergence];
+function crtStrategy(model) {
+  const word = model === "TBS" ? "body" : "wick";
+  return {
+    id: `crt_${model.toLowerCase()}`,
+    name: `CRT + ${model}`,
+    description: `4H + 1H bias; previous 1H (5m) or 4H (15m) candle range; ${word} sweep of the range ${model === "TBS" ? "then a close back inside" : "with the body closing inside"}; SL beyond the sweep, TP at the opposite side of the range, RR \u2265 minimum.`,
+    evaluate(ctx, side) {
+      const bars = ctx.entry.bars, n2 = bars.length, i = n2 - 1;
+      if (n2 < 60)
+        return null;
+      const tfSec = TF_SECONDS[ctx.entryTf];
+      if (tfSec > 900)
+        return null;
+      const rangeSec = autoRangeSec(tfSec);
+      const r2 = crtScan(bars, { ...DEFAULT_CRT, tfSec, rangeSec, models: [model], bias: "H1+H4", minRR: ctx.cfg.minRR, slBufferAtr: Math.max(0.05, ctx.cfg.slBufferAtr) }, { h1: ctx.bars.H1, h4: ctx.bars.H4 });
+      const buy = side === "BUY";
+      const want2 = buy ? "bullish" : "bearish";
+      const lb = ctx.cfg.triggerLookback;
+      const sig = [...r2.signals].reverse().find((x) => x.side === side && x.index >= i - lb + 1);
+      const rangeName = rangeSec === 3600 ? "1H" : "4H";
+      const hi = r2.rangeHigh[i], lo = r2.rangeLow[i];
+      const level = buy ? lo : hi;
+      let swept = false;
+      if (Number.isFinite(level)) {
+        for (let q = i; q >= 0 && r2.rangeHigh[q] === hi && r2.rangeLow[q] === lo; q--)
+          if (buy ? bars[q].low < level : bars[q].high > level) {
+            swept = true;
+            break;
+          }
+      }
+      return mk(side, this.id, this.name, ctx, [
+        { label: `4H bias ${want2}`, met: r2.biasH4[i] === want2, mandatory: true, detail: `4H ${r2.biasH4[i]} (CRT sweep / breakout of the previous 4H candle, else side of the 4H EMA 20)` },
+        { label: `1H bias ${want2}`, met: r2.biasH1[i] === want2, mandatory: true, detail: `1H ${r2.biasH1[i]}` },
+        { label: `Previous ${rangeName} candle ${buy ? "low" : "high"} swept`, met: swept || !!sig, mandatory: true, detail: Number.isFinite(level) ? `CRT range ${fmt2(lo)} \u2013 ${fmt2(hi)}; ${buy ? "low" : "high"} ${fmt2(level)}` : `no closed ${rangeName} range yet` },
+        { label: model === "TBS" ? "TBS: body closed beyond, then a close back inside the range" : "TWS: wick beyond the level, body closed inside the range", met: !!sig, mandatory: true, detail: sig ? `${sig.model} on the candle closing ${fmt2(sig.entry)}` : `no ${model} confirmation in the last ${lb} candle(s)` },
+        { label: `Reward : risk to the opposite side of the range \u2265 ${ctx.cfg.minRR}`, met: !!sig, mandatory: true, detail: sig ? `entry ${fmt2(sig.entry)}, SL ${fmt2(sig.sl)}, TP ${fmt2(sig.tp)} \u2192 1:${fmt2(sig.rr)}` : "no qualifying setup" }
+      ], sig ? { sl: sig.sl, tp: sig.tp, triggerTime: sig.time } : {});
+    }
+  };
+}
+var crtTbs = crtStrategy("TBS");
+var crtTws = crtStrategy("TWS");
+var BUILTIN_AI_STRATEGIES = [emaStochCci, smcStrategy, mtfTrend, trendContinuation, reversalStrategy, breakoutStrategy, breakoutRetest, sweepReversal, srRejection, emaPullback, rsiDivergence, crtTbs, crtTws];
 function scriptStrategy(id, name, code, params = {}) {
   return {
     id: `custom:${id}`,
@@ -2413,7 +2610,7 @@ function bucketStart(t, tf) {
 }
 
 // src/market/aggregate.ts
-function aggregate(bars, tf) {
+function aggregate2(bars, tf) {
   const out = [];
   let cur = null;
   for (const b of bars) {
@@ -2488,9 +2685,9 @@ function marketClient(opts) {
   }
   async function pythFetch(tf, count) {
     if (tf === "H4")
-      return aggregate(await pythFetch("H1", count * 4), getTimeframe("H4")).slice(-count);
+      return aggregate2(await pythFetch("H1", count * 4), getTimeframe("H4")).slice(-count);
     if (tf === "D1")
-      return aggregate(await pythFetch("H1", Math.min(count, 120) * 24), getTimeframe("D1")).slice(-count);
+      return aggregate2(await pythFetch("H1", Math.min(count, 120) * 24), getTimeframe("D1")).slice(-count);
     const to = Math.floor(Date.now() / 1e3);
     const from = to - Math.ceil(count * TF_SEC[tf] * 1.45);
     const base = (process.env.PYTH_PRO_URL || "https://pyth.dourolabs.app/v1").replace(/\/$/, "");

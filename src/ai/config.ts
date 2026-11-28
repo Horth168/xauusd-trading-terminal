@@ -45,6 +45,7 @@ export const DEFAULT_AI_CONFIG: AiConfig = {
     ema_stoch_cci: { enabled: true }, smc: { enabled: true }, mtf_trend: { enabled: true },
     trend_continuation: { enabled: true }, reversal: { enabled: true }, breakout: { enabled: true }, breakout_retest: { enabled: true },
     sweep_reversal: { enabled: true }, sr_rejection: { enabled: true }, ema_pullback: { enabled: true }, rsi_divergence: { enabled: true },
+    crt_tbs: { enabled: true }, crt_tws: { enabled: true },
   },
   periods: { emaFast: 12, emaSlow: 26, stochK: 5, stochSmooth: 3, stochD: 3, cci: 14, atr: 14, rsi: 14, adx: 14 },
   swingLookback: 3,
