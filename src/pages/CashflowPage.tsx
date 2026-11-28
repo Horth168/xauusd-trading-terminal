@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowDownCircle, ArrowUpCircle, Pencil, Plus, Trash2, Wallet } from 'lucide-react';
-import { Button, Empty, Field, Modal, PageHeader, Segmented, Select, Skeleton, Stat } from '../components/ui';
+import { Button, ChoiceChips, DateField, Empty, Field, Modal, PageHeader, Segmented, Select, Skeleton, Stat, TimeField } from '../components/ui';
 import { removeDoc, saveDoc, useCollection } from '../lib/db';
 import { useSettings } from '../store/settings';
 import { accountOverview, BALANCE_ID, cashSummary, monthlyCashflows, splitCashflows, toUsd, type AccountBalance, type CashFlow, type JournalTrade } from '../journal/stats';
@@ -163,17 +163,39 @@ function CashForm({ flow, onClose }: { flow: Partial<CashFlow>; onClose: () => v
           : <button className="btn-danger mr-auto" disabled={saving} onClick={() => setConfirmDelete(true)}><Trash2 size={14} /> Delete</button>)}
         <button className="btn" onClick={onClose}>Cancel</button><Button variant="gold" loading={saving} disabled={deleting} onClick={save}>{!saving && <Plus size={14} />} {saving ? 'Saving…' : 'Save'}</Button>
       </>}>
-      <div className="grid grid-cols-2 gap-3">
-        <Field label="Type" className="col-span-2"><Segmented value={f.type === 'withdrawal' ? 'withdrawal' : 'deposit'} onChange={(v) => p({ type: v })} options={[{ value: 'deposit', label: 'Deposit' }, { value: 'withdrawal', label: 'Withdrawal' }]} /></Field>
-        <Field label={`Date (${tz})`}><input type="date" className="input h-10" value={toLocalInput(f.date!, tz).slice(0, 10)} onChange={(e) => e.target.value && p({ date: fromLocalInput(e.target.value + 'T12:00', tz) })} /></Field>
-        <Field label="Currency"><Select<CashFlow['currency']> label="Currency" value={f.currency} onChange={(v) => p({ currency: v })} options={[{ value: 'USD', label: 'USD', hint: 'US dollar' }, { value: 'KHR', label: 'KHR', hint: 'Cambodian riel' }]} /></Field>
-        <Field label={`Amount (${f.currency})`}><input type="number" inputMode="decimal" step="any" className="input h-10 font-mono" value={f.amount ?? ''} onChange={(e) => p({ amount: e.target.value === '' ? undefined : Number(e.target.value) })} /></Field>
-        {f.currency === 'KHR'
-          ? <Field label="Rate (៛ per $1)" hint={`= ${usd(usdValue)}`}><input type="number" inputMode="decimal" className="input h-10 font-mono" value={f.khrPerUsd ?? khrPerUsd} onChange={(e) => p({ khrPerUsd: Number(e.target.value) })} /></Field>
-          : <div />}
-        <Field label="Payment method"><input className="input h-10" list="methods" value={f.method ?? ''} onChange={(e) => p({ method: e.target.value })} /><datalist id="methods">{METHODS.map((m) => <option key={m} value={m} />)}</datalist></Field>
-        <Field label="Transaction reference"><input className="input h-10" value={f.reference ?? ''} onChange={(e) => p({ reference: e.target.value })} /></Field>
-        <Field label="Notes" className="col-span-2"><textarea className="input" value={f.notes ?? ''} onChange={(e) => p({ notes: e.target.value })} /></Field>
+      <div className="space-y-5">
+        <Segmented full value={f.type === 'withdrawal' ? 'withdrawal' : 'deposit'} onChange={(v) => p({ type: v })} options={[{ value: 'deposit', label: 'Deposit' }, { value: 'withdrawal', label: 'Withdrawal' }]} />
+        <div>
+          <span className="label">Amount</span>
+          <div className="relative">
+            <span className={`pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-2xl font-bold ${f.type === 'withdrawal' ? 'text-down' : 'text-up'}`}>{f.currency === 'KHR' ? '៛' : '$'}</span>
+            <input type="number" inputMode="decimal" step="any" placeholder="0.00" aria-label={`Amount in ${f.currency}`}
+              className={`input num !min-h-[64px] !rounded-2xl pl-11 text-center !text-[28px] font-bold ${f.type === 'withdrawal' ? 'text-down' : 'text-up'}`}
+              value={f.amount ?? ''} onChange={(e) => p({ amount: e.target.value === '' ? undefined : Number(e.target.value) })} />
+          </div>
+          {f.currency === 'KHR' && f.amount ? <p className="mt-1.5 text-center text-xs text-ink-400">= {usd(usdValue)} at {f.khrPerUsd ?? khrPerUsd} ៛ per $1</p> : null}
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Date" hint={tz.replace('_', ' ')}><DateField label="Date" value={toLocalInput(f.date!, tz).slice(0, 10)} onChange={(v) => v && p({ date: fromLocalInput(v + 'T12:00', tz) })} /></Field>
+          <div>
+            <span className="label">Currency</span>
+            <ChoiceChips<CashFlow['currency']> cols={2} value={f.currency} onChange={(v) => p({ currency: v })} options={[{ value: 'USD', label: 'USD' }, { value: 'KHR', label: 'KHR' }]} />
+          </div>
+        </div>
+        {f.currency === 'KHR' && (
+          <Field label="Rate (៛ per $1)"><input type="number" inputMode="decimal" className="input num" value={f.khrPerUsd ?? khrPerUsd} onChange={(e) => p({ khrPerUsd: Number(e.target.value) })} /></Field>
+        )}
+        <div>
+          <span className="label">Payment method</span>
+          <ChoiceChips<string> value={METHODS.includes(f.method ?? '') ? f.method : f.method ? 'Other' : null}
+            onChange={(v) => p({ method: v === 'Other' ? (METHODS.includes(f.method ?? '') ? '' : f.method) || 'Other' : v })}
+            options={METHODS.map((m) => ({ value: m, label: m }))} />
+          {(f.method === 'Other' || (f.method && !METHODS.includes(f.method))) && (
+            <input className="input mt-2" placeholder="Type the method (e.g. Exness wallet)" value={f.method === 'Other' ? '' : f.method ?? ''} onChange={(e) => p({ method: e.target.value || 'Other' })} />
+          )}
+        </div>
+        <Field label="Transaction reference" hint="optional"><input className="input" value={f.reference ?? ''} onChange={(e) => p({ reference: e.target.value })} placeholder="e.g. bank or wallet transaction ID" /></Field>
+        <Field label="Notes" hint="optional"><textarea className="input min-h-[80px]" value={f.notes ?? ''} onChange={(e) => p({ notes: e.target.value })} /></Field>
       </div>
       {err && <p className="mt-2 text-sm text-down">{err}</p>}
     </Modal>
@@ -212,7 +234,8 @@ function BalanceForm({ balance, onClose }: { balance: AccountBalance | null; onC
       <p className="mb-3 text-xs text-ink-400">Copy the balance shown by your broker. It is stored for reference only — it is not a deposit and does not change your trading P&L.</p>
       <div className="grid grid-cols-2 gap-3">
         <Field label="Balance (USD)" className="col-span-2 sm:col-span-1"><input type="number" inputMode="decimal" step="any" className="input h-10 font-mono" value={amount} onChange={(e) => setAmount(e.target.value)} /></Field>
-        <Field label={`As of (${tz})`} className="col-span-2 sm:col-span-1"><input type="datetime-local" className="input h-10" value={asOf} onChange={(e) => setAsOf(e.target.value)} /></Field>
+        <Field label="As of date" hint={tz.replace('_', ' ')}><DateField label="As of date" value={asOf.slice(0, 10)} onChange={(v) => v && setAsOf(`${v}T${asOf.slice(11, 16) || '12:00'}`)} /></Field>
+        <Field label="Time"><TimeField label="As of time" value={asOf.slice(11, 16)} onChange={(v) => v && setAsOf(`${asOf.slice(0, 10)}T${v}`)} /></Field>
         <Field label="Notes" className="col-span-2"><input className="input h-10" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="e.g. after closing all positions" /></Field>
       </div>
       {balance?.updatedAt && <p className="mt-2 text-[11px] text-ink-400">Last updated {fmtDateTime(balance.updatedAt / 1000, tz)} · day {dayKey(balance.asOf, tz)}</p>}

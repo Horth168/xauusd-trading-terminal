@@ -7,7 +7,8 @@ import { configured, pythHistory, pythLatest, tdHistory, UpstreamError } from '.
  *   GET /api/market?op=status
  *   GET /api/market?op=history&provider=twelvedata|pyth&tf=M5&count=500[&end=unix][&start=unix]
  *   GET /api/market?op=quote&provider=pyth
- * Pyth is a paid feed, so its routes require a signed-in user. Twelve Data routes are rate-limited per IP.
+ * Every data route requires a signed-in AUREX user (Firebase ID token): the provider keys are paid or quota-limited
+ * and must not be usable by anyone who finds the URL. Requests are also rate-limited per IP.
  */
 const ip = (req: VercelRequest) => String(req.headers['x-forwarded-for'] ?? req.socket?.remoteAddress ?? 'unknown').split(',')[0].trim();
 
@@ -25,10 +26,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (rateLimited(`mkt:${ip(req)}`, 90, 60_000)) { res.status(429).json({ error: 'rate_limited', message: 'Too many market-data requests — slow down.' }); return; }
 
   try {
-    if (provider === 'pyth') {
-      const uid = await requireUser(req, res);
-      if (!uid) return;
-    }
+    const uid = await requireUser(req, res);
+    if (!uid) return;
+    if (rateLimited(`mkt-user:${uid}`, 120, 60_000)) { res.status(429).json({ error: 'rate_limited', message: 'Too many market-data requests — slow down.' }); return; }
     if (op === 'history') {
       const tf = String(req.query.tf ?? '');
       const sec = TF_SEC[tf];

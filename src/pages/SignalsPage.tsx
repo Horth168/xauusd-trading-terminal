@@ -11,6 +11,7 @@ import { num, pct } from '../lib/format';
 import { useSettings } from '../store/settings';
 import { weekKey } from '../journal/stats';
 import type { SignalRecord } from '../ai/types';
+import { SignalTradeActions, sourceFromSignal } from '../components/PositionCalculator';
 
 type Tab = 'active' | 'history' | 'performance';
 
@@ -19,6 +20,7 @@ function SignalRow({ s }: { s: SignalRecord }) {
   const tz = useSettings((x) => x.timezone);
   const r = signalR(s);
   return (
+    <div>
     <button onClick={() => nav(`/signals/${encodeURIComponent(s.id)}`)} className="group flex w-full items-center gap-3 px-4 py-3.5 text-left transition-[background-color,transform] duration-150 hover:bg-white/[0.04] active:scale-[0.99] active:bg-white/[0.06]">
       <DecisionBadge decision={s.side} />
       <div className="min-w-0 flex-1">
@@ -32,6 +34,8 @@ function SignalRow({ s }: { s: SignalRecord }) {
       </div>
       <ChevronRight size={16} className="shrink-0 text-ink-500 transition-transform duration-200 group-hover:translate-x-0.5" />
     </button>
+    <SignalTradeActions compact source={sourceFromSignal(s)} className="-mt-1 px-4 pb-3 md:pl-[76px]" />
+    </div>
   );
 }
 

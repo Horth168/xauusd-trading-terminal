@@ -3,7 +3,7 @@ import { dialog } from '../components/dialogs';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { AlertTriangle, BarChart2, BookOpen, Download, Eye, GitCompare, History, Info, Layers, Loader2, Play, Plus, RotateCcw, Save, Trash2, X } from 'lucide-react';
-import { Button, Checkbox, Field, Modal, PageHeader, Segmented, Select, Skeleton, Stat, type SelectOption } from '../components/ui';
+import { Button, Checkbox, DateField, Field, Modal, PageHeader, Segmented, Select, Skeleton, Stat, type SelectOption } from '../components/ui';
 import { InputControl } from '../chart/IndicatorDialogs';
 import { STRATEGIES } from '../backtest/strategies';
 import { LIBRARY, LIBRARY_MAP, libraryConfig, libraryParams } from '../backtest/library';
@@ -283,8 +283,8 @@ export default function BacktestPage() {
               <Field label="Timeframe">
                 <Select value={tf} onChange={setTf} options={TIMEFRAMES.map((t) => ({ value: t.id, label: t.id }))} title="Timeframe" />
               </Field>
-              <Field label={`Start (${tz})`}><input type="datetime-local" className="input" value={toLocalInput(from, tz)} onChange={(e) => setFrom(fromLocalInput(e.target.value, tz))} /></Field>
-              <Field label="End"><input type="datetime-local" className="input" value={toLocalInput(to, tz)} onChange={(e) => setTo(fromLocalInput(e.target.value, tz))} /></Field>
+              <Field label="Start date"><DateField label="Start date" value={toLocalInput(from, tz).slice(0, 10)} onChange={(v) => v && setFrom(fromLocalInput(`${v}T00:00`, tz))} /></Field>
+              <Field label="End date"><DateField label="End date" value={toLocalInput(to, tz).slice(0, 10)} onChange={(v) => v && setTo(Math.min(nowSec(), fromLocalInput(`${v}T23:59`, tz)))} /></Field>
             </div>
             <div className="mt-2 flex flex-wrap gap-1.5">{[[30, '1M'], [90, '3M'], [180, '6M'], [365, '1Y'], [730, '2Y']].map(([d, l]) => <button key={l} className="chip" onClick={() => range(d as number)}>{l}</button>)}</div>
             {lib && tf !== lib.defaults.tf && <p className="mt-1 text-[11px] text-ink-400">Library default timeframe for this strategy is {lib.defaults.tf}.</p>}

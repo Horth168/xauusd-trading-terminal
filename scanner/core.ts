@@ -27,7 +27,14 @@ export function userCollections(db: Firestore, uid: string) {
 interface SubDoc { id: string; endpoint: string; keys: { p256dh: string; auth: string } }
 
 /** Sends one payload to every registered device; removes subscriptions the push service reports as gone. */
-export async function sendToAll(db: Firestore, uid: string, push: PushApi, payload: { title: string; body: string; url: string; tag: string }) {
+/**
+ * How long the push service (Apple/Google) keeps a notification for a phone that is offline (night, airplane mode).
+ * 12 h so signals confirmed while you sleep still arrive when the phone reconnects; the text carries the confirm time
+ * and expiry so a late delivery is never mistaken for a fresh setup. Tests are short-lived.
+ */
+export const PUSH_TTL_SEC = { signal: 12 * 3600, test: 15 * 60 } as const;
+
+export async function sendToAll(db: Firestore, uid: string, push: PushApi, payload: { title: string; body: string; url: string; tag: string }, ttlSec: number = PUSH_TTL_SEC.signal) {
   const { col } = userCollections(db, uid);
   const subs = (await col('push_subscriptions').get()).docs.map((d) => ({ id: d.id, ...(d.data() as Omit<SubDoc, 'id'>) }));
   const results: { device: string; status: number | string }[] = [];
@@ -37,7 +44,7 @@ export async function sendToAll(db: Firestore, uid: string, push: PushApi, paylo
     while (!done && attempt < 3) {
       attempt++;
       try {
-        const r = await push.sendNotification({ endpoint: s.endpoint, keys: s.keys }, JSON.stringify(payload), { TTL: 1800, urgency: 'high', topic: payload.tag.slice(0, 32).replace(/[^A-Za-z0-9_-]/g, '') });
+        const r = await push.sendNotification({ endpoint: s.endpoint, keys: s.keys }, JSON.stringify(payload), { TTL: ttlSec, urgency: 'high', topic: payload.tag.slice(0, 32).replace(/[^A-Za-z0-9_-]/g, '') });
         results.push({ device: s.id.slice(0, 8), status: r.statusCode }); done = true;
       } catch (e: any) {
         const code = e?.statusCode ?? 'error';
@@ -55,7 +62,9 @@ export async function notifyEvent(db: Firestore, uid: string, push: PushApi, cfg
   const { col } = userCollections(db, uid);
   const decision = shouldNotify(e, cfg);
   const logRef = col('notification_log').doc(e.key);
-  const text = e.type === 'confirmed' ? notificationText(e.signal) : lifecycleText(e.signal);
+  const base = e.type === 'confirmed' ? notificationText(e.signal) : lifecycleText(e.signal);
+  const text = { title: base.title, body: `${timeLine(e, cfg.timezone)}
+${base.body}` };
   try {
     await logRef.create(clean({ id: e.key, key: e.key, type: e.type, signalId: e.signal.id, title: text.title, body: text.body, createdAt: Math.floor(Date.now() / 1000), status: decision.ok ? 'sending' : `skipped: ${decision.reason}` }));
   } catch { return; } // already handled by an earlier run
@@ -66,13 +75,100 @@ export async function notifyEvent(db: Firestore, uid: string, push: PushApi, cfg
   log(`push ${e.type} ${e.signal.id} → ${devices} device(s)`, JSON.stringify(results));
 }
 
+const clock = (secIn: number | undefined, tz: string) => {
+  // never let a missing/invalid timestamp stop a notification from being sent
+  const sec = Number.isFinite(secIn) && (secIn as number) > 0 ? (secIn as number) : Math.floor(Date.now() / 1000);
+  try { return new Intl.DateTimeFormat('en-GB', { timeZone: tz, day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(sec * 1000)); }
+  catch { return new Date(sec * 1000).toISOString().slice(5, 16).replace('T', ' ') + ' UTC'; }
+};
+
+/** First line of every notification: when it happened (user's timezone) and, for new signals, until when it is valid. */
+export function timeLine(e: ScanEvent, tz: string): string {
+  const s = e.signal;
+  if (e.type === 'confirmed') {
+    const exp = Number.isFinite(s.expiresAt) && (s.expiresAt as number) > 0 ? ` · entry valid until ${clock(s.expiresAt, tz).split(' ').pop()}` : '';
+    return `Confirmed ${clock(s.createdAt, tz)}${exp}`;
+  }
+  return `Updated ${clock(s.updatedAt || Math.floor(Date.now() / 1000), tz)}`;
+}
+
+export interface PriceAlertDoc {
+  id: string; kind: string; active: boolean; once: boolean; price?: number; condition?: 'above' | 'below' | 'cross';
+  message?: string; createdAt?: number; lastTriggered?: number; triggerCount?: number;
+  /** cloud state: which side of the level price was on at the last check, and when that was (unix s) */
+  cloudSide?: 'above' | 'below'; cloudCheckedAt?: number;
+}
+
+export interface AlertHit { id: string; barTime: number; direction: 'up' | 'down' }
+
+/**
+ * Pure crossing check over real candles (oldest first). A hit needs price to move from one side of the level to the
+ * other — so a "rises above" alert fires once on the cross, not on every check while price stays above it.
+ * Wicks count (high/low), so a spike between scans is not missed.
+ */
+export function evaluatePriceAlert(a: PriceAlertDoc, bars: { time: number; open: number; high: number; low: number; close: number }[], sinceSec: number): { hit: AlertHit | null; side: 'above' | 'below' | undefined } {
+  const level = a.price;
+  if (level == null || !Number.isFinite(level)) return { hit: null, side: a.cloudSide };
+  const win = bars.filter((b) => b.time >= sinceSec);
+  if (!win.length) return { hit: null, side: a.cloudSide };
+  const sideOf = (p: number): 'above' | 'below' => (p >= level ? 'above' : 'below');
+  let prev = a.cloudSide ?? sideOf(win[0].open);
+  for (const b of win) {
+    const up = prev === 'below' && b.high >= level;
+    const down = prev === 'above' && b.low <= level;
+    const want = a.condition ?? 'cross';
+    if ((up && (want === 'above' || want === 'cross')) || (down && (want === 'below' || want === 'cross'))) {
+      return { hit: { id: a.id, barTime: b.time, direction: up ? 'up' : 'down' }, side: sideOf(b.close) };
+    }
+    prev = sideOf(b.close);
+  }
+  return { hit: null, side: prev };
+}
+
+/** Checks the user's active price alerts against the candles fetched by this scan and pushes the ones that fire. */
+export async function checkPriceAlerts(db: Firestore, uid: string, push: PushApi, bars: { time: number; open: number; high: number; low: number; close: number }[], tz: string, appUrl: string, nowSec = Math.floor(Date.now() / 1000)) {
+  const { col } = userCollections(db, uid);
+  const settings = (await col('settings').doc('main').get()).data()?.data as { notifications?: { priceAlerts?: boolean } } | undefined;
+  const pushOn = settings?.notifications?.priceAlerts !== false;
+  const snap = await col('alerts').where('active', '==', true).get();
+  let fired = 0;
+  for (const d of snap.docs) {
+    const a = { ...(d.data() as PriceAlertDoc), id: d.id };
+    if (a.kind !== 'price') continue;
+    const createdSec = a.createdAt ? Math.floor(a.createdAt > 1e12 ? a.createdAt / 1000 : a.createdAt) : nowSec - 3600;
+    const triggeredSec = a.lastTriggered ? Math.floor(a.lastTriggered > 1e12 ? a.lastTriggered / 1000 : a.lastTriggered) : 0;
+    // start after: creation, the previous cloud check, and anything the open app already fired
+    const since = Math.max(createdSec, a.cloudCheckedAt ?? 0, triggeredSec) - 300; // include the candle that was forming
+    const { hit, side } = evaluatePriceAlert(a, bars, since);
+    const patch: Record<string, unknown> = { cloudSide: side ?? null, cloudCheckedAt: nowSec };
+    if (hit && (!triggeredSec || hit.barTime + 300 > triggeredSec)) {
+      const key = `alert-${a.id}-${hit.barTime}`;
+      let first = true;
+      try { await col('notification_log').doc(key).create(clean({ id: key, key, type: 'price_alert', alertId: a.id, createdAt: nowSec, status: pushOn ? 'sending' : 'skipped: price alerts off' })); } catch { first = false; }
+      if (first) {
+        const lvl = a.price!.toFixed(2);
+        const body = `${hit.direction === 'up' ? 'Rose above' : 'Fell below'} ${lvl} · ${clock(hit.barTime, tz)}${a.message ? `
+${a.message}` : ''}`;
+        if (pushOn) {
+          const r = await sendToAll(db, uid, push, { title: 'XAUUSD price alert', body, url: `${appUrl}/alerts`, tag: key }, 2 * 3600);
+          await col('notification_log').doc(key).update(clean({ status: r.devices ? 'sent' : 'no devices', title: 'XAUUSD price alert', body, results: r.results, sentAt: nowSec }));
+        }
+        Object.assign(patch, { lastTriggered: Date.now(), triggerCount: (a.triggerCount ?? 0) + 1, active: a.once ? false : a.active });
+        fired++;
+      }
+    }
+    await d.ref.set(clean(patch), { merge: true });
+  }
+  return fired;
+}
+
 /** "Send test via scanner" requests created by the app. */
 export async function processPushRequests(db: Firestore, uid: string, push: PushApi, appUrl: string) {
   const { col } = userCollections(db, uid);
   const snap = await col('push_requests').where('status', '==', 'pending').get();
   for (const d of snap.docs) {
     await d.ref.update({ status: 'sending' });
-    const r = await sendToAll(db, uid, push, { title: 'AUREX — test', body: 'Background notifications are working. This was sent by your AUREX scanner, not the browser.', url: `${appUrl}/notifications`, tag: `test-${d.id}` });
+    const r = await sendToAll(db, uid, push, { title: 'AUREX — test', body: 'Background notifications are working. This was sent by your AUREX scanner, not the browser.', url: `${appUrl}/notifications`, tag: `test-${d.id}` }, PUSH_TTL_SEC.test);
     await d.ref.update(clean({ status: 'done', results: r.results, devices: r.devices, doneAt: Math.floor(Date.now() / 1000) }));
   }
   return snap.size;
@@ -102,7 +198,7 @@ export interface CloudScanEnv {
   log?: (...a: unknown[]) => void;
 }
 
-export interface CloudScanResult { ok: boolean; marketOpen: boolean; decision?: string; status?: string; created?: string | null; events: number; tests: number; error?: string }
+export interface CloudScanResult { ok: boolean; marketOpen: boolean; decision?: string; status?: string; created?: string | null; events: number; tests: number; alerts?: number; error?: string }
 
 /**
  * One complete, stateless scan pass (used by the cloud scheduler). Candle cache and the last report key are kept in
@@ -131,6 +227,7 @@ export async function scanOnce(env: CloudScanEnv): Promise<CloudScanResult> {
     }
     const set = await client.loadCandles();
     const { market, ageSec } = await client.loadMarket(set);
+    const alertsFired = await checkPriceAlerts(env.db, env.uid, env.push, set.M5 ?? set[cfg.entryTf] ?? [], cfg.timezone, env.appUrl).catch((e) => { log('price alerts failed', e?.message); return 0; });
     const active = await loadActiveSignals(env.db, env.uid);
     const r = scanStep(set, market, cfg, active, { asOf: market.updatedAt, extraStrategies: extra });
     const batch = env.db.batch();
@@ -146,7 +243,7 @@ export async function scanOnce(env: CloudScanEnv): Promise<CloudScanResult> {
     for (const e of r.events) await notifyEvent(env.db, env.uid, env.push, cfg, e, env.appUrl, log);
     const stillActive = active.map((s) => r.changed.find((c) => c.id === s.id) ?? s).filter(isActive).length + (r.created ? 1 : 0);
     await heartbeat({ bridge: `${env.provider} ok`, fresh: market.fresh, lastScan: market.updatedAt, lastDecision: r.report.decision, lastStatus: r.report.status, lastBarTime: r.report.barTime, lastError: null, activeSignals: stillActive, tickAgeSec: ageSec });
-    return { ok: true, marketOpen: true, decision: r.report.decision, status: r.report.status, created: r.created?.id ?? null, events: r.events.length, tests };
+    return { ok: true, marketOpen: true, decision: r.report.decision, status: r.report.status, created: r.created?.id ?? null, events: r.events.length, tests, alerts: alertsFired };
   } catch (e: any) {
     const msg = String(e?.message ?? e).slice(0, 300);
     await heartbeat({ bridge: `${env.provider} error`, fresh: false, lastError: msg }).catch(() => {});

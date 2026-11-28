@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { BarChart3, CalendarDays, ChevronRight, Download, FileUp, Image as ImageIcon, Landmark, Plus, Search, SlidersHorizontal, X } from 'lucide-react';
+import { BarChart3, CalendarDays, ChevronRight, Download, FileUp, Image as ImageIcon, Landmark, Plus, ScanText, Search, SlidersHorizontal, X } from 'lucide-react';
 import { Button, Empty, Modal, PageHeader, Select, Skeleton, Stat } from '../components/ui';
 import { EquityChart } from '../components/charts';
 import { useCollection } from '../lib/db';
@@ -8,6 +8,7 @@ import { useSettings } from '../store/settings';
 import { accountOverview, netOf, periodRange, resultOf, summarize, type AccountBalance, type CashFlow, type JournalTrade, type Period } from '../journal/stats';
 import { TradeForm, EMOTIONS } from '../journal/TradeForm';
 import { exportCsv, importCsvDetailed } from '../journal/importers';
+import { ScreenshotImport } from '../journal/ScreenshotImport';
 import { realizedR } from '../journal/calc';
 import { PeriodPicker, defaultCustomRange } from '../journal/PeriodPicker';
 import { fmtDate, fmtDateTime } from '../lib/time';
@@ -29,6 +30,7 @@ export default function JourneyPage() {
   const [resultFilter, setResultFilter] = useState<ResultF>('');
   const [showFilters, setShowFilters] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [shotImportOpen, setShotImportOpen] = useState(false);
 
   const [from, to] = periodRange(period, tz, Date.now() / 1000, custom);
   const inPeriod = useMemo(() => trades.items.filter((t) => t.date >= from && t.date < to), [trades.items, from, to]);
@@ -64,6 +66,7 @@ export default function JourneyPage() {
       <PageHeader title="My Trading Journey" subtitle="Trades you executed and recorded yourself — deposits and withdrawals are tracked separately"
         actions={<>
           <button className="btn h-11 md:h-9" onClick={() => setImportOpen(true)}><FileUp size={14} /> Import</button>
+          <button className="btn h-11 md:h-9" onClick={() => setShotImportOpen(true)}><ScanText size={14} /> From screenshot</button>
           <button className="btn h-11 md:h-9" onClick={doExport} disabled={!filtered.length}><Download size={14} /> Export</button>
           <button className="btn-gold h-11 md:h-9" onClick={() => setEditing({})}><Plus size={14} /> Record trade</button>
         </>} />
@@ -173,6 +176,7 @@ export default function JourneyPage() {
 
       {editing && <TradeForm trade={editing} onClose={() => setEditing(null)} />}
       <ImportDialog open={importOpen} onClose={() => setImportOpen(false)} />
+      {shotImportOpen && <ScreenshotImport open onClose={() => setShotImportOpen(false)} onUseCsv={() => setImportOpen(true)} />}
     </div>
   );
 }
@@ -203,6 +207,7 @@ function TradeCard({ t, tz, onClick }: { t: JournalTrade; tz: string; onClick: (
 function SourceBadge({ t }: { t: JournalTrade }) {
   if (t.source === 'mt5') return <span className="ml-1 shrink-0 rounded bg-ink-700 px-1 text-[9px] text-ink-300">MT5</span>;
   if (t.source === 'csv') return <span className="ml-1 shrink-0 rounded bg-ink-700 px-1 text-[9px] text-ink-300">CSV</span>;
+  if (t.source === 'screenshot') return <span className="ml-1 shrink-0 rounded bg-gold-400/15 px-1 text-[9px] text-gold-300">SHOT</span>;
   return null;
 }
 

@@ -14,7 +14,9 @@
     "push:env": "node scripts/push-env.mjs"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.14.0",
     "firebase": "10.14.1",
+    "firebase-admin": "12.7.0",
     "idb-keyval": "6.2.1",
     "jose": "^5.9.6",
     "lightweight-charts": "5.0.8",
@@ -24,8 +26,7 @@
     "react-router-dom": "6.27.0",
     "recharts": "2.13.0",
     "web-push": "^3.6.7",
-    "zustand": "4.5.5",
-    "firebase-admin": "12.7.0"
+    "zustand": "4.5.5"
   },
   "devDependencies": {
     "@types/node": "22.7.5",

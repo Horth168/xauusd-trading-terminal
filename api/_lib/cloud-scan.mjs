@@ -2570,7 +2570,8 @@ function userCollections(db, uid) {
   const userDoc = db.collection("xau_users").doc(uid);
   return { userDoc, col: (name) => userDoc.collection(name) };
 }
-async function sendToAll(db, uid, push, payload) {
+var PUSH_TTL_SEC = { signal: 12 * 3600, test: 15 * 60 };
+async function sendToAll(db, uid, push, payload, ttlSec = PUSH_TTL_SEC.signal) {
   const { col } = userCollections(db, uid);
   const subs = (await col("push_subscriptions").get()).docs.map((d2) => ({ id: d2.id, ...d2.data() }));
   const results = [];
@@ -2581,7 +2582,7 @@ async function sendToAll(db, uid, push, payload) {
     while (!done && attempt < 3) {
       attempt++;
       try {
-        const r2 = await push.sendNotification({ endpoint: s.endpoint, keys: s.keys }, JSON.stringify(payload), { TTL: 1800, urgency: "high", topic: payload.tag.slice(0, 32).replace(/[^A-Za-z0-9_-]/g, "") });
+        const r2 = await push.sendNotification({ endpoint: s.endpoint, keys: s.keys }, JSON.stringify(payload), { TTL: ttlSec, urgency: "high", topic: payload.tag.slice(0, 32).replace(/[^A-Za-z0-9_-]/g, "") });
         results.push({ device: s.id.slice(0, 8), status: r2.statusCode });
         done = true;
       } catch (e) {
@@ -2604,7 +2605,9 @@ async function notifyEvent(db, uid, push, cfg, e, appUrl, log = () => {
   const { col } = userCollections(db, uid);
   const decision = shouldNotify(e, cfg);
   const logRef = col("notification_log").doc(e.key);
-  const text = e.type === "confirmed" ? notificationText(e.signal) : lifecycleText(e.signal);
+  const base = e.type === "confirmed" ? notificationText(e.signal) : lifecycleText(e.signal);
+  const text = { title: base.title, body: `${timeLine(e, cfg.timezone)}
+${base.body}` };
   try {
     await logRef.create(clean({ id: e.key, key: e.key, type: e.type, signalId: e.signal.id, title: text.title, body: text.body, createdAt: Math.floor(Date.now() / 1e3), status: decision.ok ? "sending" : `skipped: ${decision.reason}` }));
   } catch {
@@ -2618,12 +2621,87 @@ async function notifyEvent(db, uid, push, cfg, e, appUrl, log = () => {
     await col("ai_signals").doc(e.signal.id).set({ notified: true }, { merge: true });
   log(`push ${e.type} ${e.signal.id} \u2192 ${devices} device(s)`, JSON.stringify(results));
 }
+var clock = (secIn, tz) => {
+  const sec = Number.isFinite(secIn) && secIn > 0 ? secIn : Math.floor(Date.now() / 1e3);
+  try {
+    return new Intl.DateTimeFormat("en-GB", { timeZone: tz, day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(sec * 1e3));
+  } catch {
+    return new Date(sec * 1e3).toISOString().slice(5, 16).replace("T", " ") + " UTC";
+  }
+};
+function timeLine(e, tz) {
+  const s = e.signal;
+  if (e.type === "confirmed") {
+    const exp = Number.isFinite(s.expiresAt) && s.expiresAt > 0 ? ` \xB7 entry valid until ${clock(s.expiresAt, tz).split(" ").pop()}` : "";
+    return `Confirmed ${clock(s.createdAt, tz)}${exp}`;
+  }
+  return `Updated ${clock(s.updatedAt || Math.floor(Date.now() / 1e3), tz)}`;
+}
+function evaluatePriceAlert(a, bars, sinceSec) {
+  const level = a.price;
+  if (level == null || !Number.isFinite(level))
+    return { hit: null, side: a.cloudSide };
+  const win = bars.filter((b) => b.time >= sinceSec);
+  if (!win.length)
+    return { hit: null, side: a.cloudSide };
+  const sideOf = (p) => p >= level ? "above" : "below";
+  let prev = a.cloudSide ?? sideOf(win[0].open);
+  for (const b of win) {
+    const up = prev === "below" && b.high >= level;
+    const down = prev === "above" && b.low <= level;
+    const want2 = a.condition ?? "cross";
+    if (up && (want2 === "above" || want2 === "cross") || down && (want2 === "below" || want2 === "cross")) {
+      return { hit: { id: a.id, barTime: b.time, direction: up ? "up" : "down" }, side: sideOf(b.close) };
+    }
+    prev = sideOf(b.close);
+  }
+  return { hit: null, side: prev };
+}
+async function checkPriceAlerts(db, uid, push, bars, tz, appUrl, nowSec = Math.floor(Date.now() / 1e3)) {
+  const { col } = userCollections(db, uid);
+  const settings = (await col("settings").doc("main").get()).data()?.data;
+  const pushOn = settings?.notifications?.priceAlerts !== false;
+  const snap = await col("alerts").where("active", "==", true).get();
+  let fired = 0;
+  for (const d2 of snap.docs) {
+    const a = { ...d2.data(), id: d2.id };
+    if (a.kind !== "price")
+      continue;
+    const createdSec = a.createdAt ? Math.floor(a.createdAt > 1e12 ? a.createdAt / 1e3 : a.createdAt) : nowSec - 3600;
+    const triggeredSec = a.lastTriggered ? Math.floor(a.lastTriggered > 1e12 ? a.lastTriggered / 1e3 : a.lastTriggered) : 0;
+    const since = Math.max(createdSec, a.cloudCheckedAt ?? 0, triggeredSec) - 300;
+    const { hit, side } = evaluatePriceAlert(a, bars, since);
+    const patch = { cloudSide: side ?? null, cloudCheckedAt: nowSec };
+    if (hit && (!triggeredSec || hit.barTime + 300 > triggeredSec)) {
+      const key = `alert-${a.id}-${hit.barTime}`;
+      let first = true;
+      try {
+        await col("notification_log").doc(key).create(clean({ id: key, key, type: "price_alert", alertId: a.id, createdAt: nowSec, status: pushOn ? "sending" : "skipped: price alerts off" }));
+      } catch {
+        first = false;
+      }
+      if (first) {
+        const lvl = a.price.toFixed(2);
+        const body = `${hit.direction === "up" ? "Rose above" : "Fell below"} ${lvl} \xB7 ${clock(hit.barTime, tz)}${a.message ? `
+${a.message}` : ""}`;
+        if (pushOn) {
+          const r2 = await sendToAll(db, uid, push, { title: "XAUUSD price alert", body, url: `${appUrl}/alerts`, tag: key }, 2 * 3600);
+          await col("notification_log").doc(key).update(clean({ status: r2.devices ? "sent" : "no devices", title: "XAUUSD price alert", body, results: r2.results, sentAt: nowSec }));
+        }
+        Object.assign(patch, { lastTriggered: Date.now(), triggerCount: (a.triggerCount ?? 0) + 1, active: a.once ? false : a.active });
+        fired++;
+      }
+    }
+    await d2.ref.set(clean(patch), { merge: true });
+  }
+  return fired;
+}
 async function processPushRequests(db, uid, push, appUrl) {
   const { col } = userCollections(db, uid);
   const snap = await col("push_requests").where("status", "==", "pending").get();
   for (const d2 of snap.docs) {
     await d2.ref.update({ status: "sending" });
-    const r2 = await sendToAll(db, uid, push, { title: "AUREX \u2014 test", body: "Background notifications are working. This was sent by your AUREX scanner, not the browser.", url: `${appUrl}/notifications`, tag: `test-${d2.id}` });
+    const r2 = await sendToAll(db, uid, push, { title: "AUREX \u2014 test", body: "Background notifications are working. This was sent by your AUREX scanner, not the browser.", url: `${appUrl}/notifications`, tag: `test-${d2.id}` }, PUSH_TTL_SEC.test);
     await d2.ref.update(clean({ status: "done", results: r2.results, devices: r2.devices, doneAt: Math.floor(Date.now() / 1e3) }));
   }
   return snap.size;
@@ -2670,6 +2748,10 @@ async function scanOnce(env) {
     }
     const set = await client.loadCandles();
     const { market, ageSec } = await client.loadMarket(set);
+    const alertsFired = await checkPriceAlerts(env.db, env.uid, env.push, set.M5 ?? set[cfg.entryTf] ?? [], cfg.timezone, env.appUrl).catch((e) => {
+      log("price alerts failed", e?.message);
+      return 0;
+    });
     const active2 = await loadActiveSignals(env.db, env.uid);
     const r2 = scanStep(set, market, cfg, active2, { asOf: market.updatedAt, extraStrategies: extra });
     const batch = env.db.batch();
@@ -2689,7 +2771,7 @@ async function scanOnce(env) {
       await notifyEvent(env.db, env.uid, env.push, cfg, e, env.appUrl, log);
     const stillActive = active2.map((s) => r2.changed.find((c) => c.id === s.id) ?? s).filter(isActive).length + (r2.created ? 1 : 0);
     await heartbeat({ bridge: `${env.provider} ok`, fresh: market.fresh, lastScan: market.updatedAt, lastDecision: r2.report.decision, lastStatus: r2.report.status, lastBarTime: r2.report.barTime, lastError: null, activeSignals: stillActive, tickAgeSec: ageSec });
-    return { ok: true, marketOpen: true, decision: r2.report.decision, status: r2.report.status, created: r2.created?.id ?? null, events: r2.events.length, tests };
+    return { ok: true, marketOpen: true, decision: r2.report.decision, status: r2.report.status, created: r2.created?.id ?? null, events: r2.events.length, tests, alerts: alertsFired };
   } catch (e) {
     const msg = String(e?.message ?? e).slice(0, 300);
     await heartbeat({ bridge: `${env.provider} error`, fresh: false, lastError: msg }).catch(() => {

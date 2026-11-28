@@ -16,7 +16,7 @@ import { useThemeEffect } from './store/theme';
 import { FeedBadge } from './components/FeedStatus';
 import { AurexLogo, AurexMark, Splash } from './components/Brand';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { PageSkeleton } from './components/ui';
+import { PageSkeleton, useExitGhost } from './components/ui';
 import { DialogHost } from './components/dialogs';
 import { MarketPill } from './components/MarketPill';
 import LoginPage from './pages/LoginPage';
@@ -141,6 +141,8 @@ export default function App() {
   const loc = useLocation();
   const [moreOpen, setMoreOpen] = useState(false);
   const [menu, setMenu] = useState<'side' | 'top' | null>(null);
+  const moreRef = useRef<HTMLDivElement>(null);
+  useExitGhost(moreRef, moreOpen);
   const needLogin = firebaseEnabled && ready && !user;
   useThemeEffect();
 
@@ -264,22 +266,22 @@ export default function App() {
           {MOBILE_TABS.map((n) => {
             const active = matches(loc.pathname, n);
             return (
-              <NavLink key={n.to} to={n.to} end={n.to === '/'} className={`group flex flex-1 flex-col items-center justify-center gap-1 transition-colors ${active ? 'text-gold-300' : 'text-ink-400 active:text-ink-200'}`}>
-                <span className={`flex h-8 w-14 items-center justify-center rounded-full transition-all duration-300 ease-[cubic-bezier(.34,1.4,.64,1)] group-active:scale-90 ${active ? 'scale-100 bg-gold-400/15' : 'scale-95'}`}><n.icon size={21} strokeWidth={active ? 2.2 : 1.8} /></span>
+              <NavLink key={n.to} to={n.to} end={n.to === '/'} className={`group flex flex-1 flex-col items-center justify-center gap-1 transition-colors ${active ? 'tab-active text-gold-300' : 'text-ink-400 active:text-ink-200'}`}>
+                <span className={`tab-icon flex h-8 w-14 items-center justify-center rounded-full group-active:scale-90 ${active ? 'bg-gold-400/15' : ''}`}><n.icon size={21} strokeWidth={active ? 2.2 : 1.8} /></span>
                 <span className="text-[10.5px] font-medium">{n.short ?? n.label}</span>
               </NavLink>
             );
           })}
-          <button className={`group flex flex-1 flex-col items-center justify-center gap-1 transition-colors ${moreOpen || moreActive ? 'text-gold-300' : 'text-ink-400'}`} onClick={() => setMoreOpen(!moreOpen)} aria-expanded={moreOpen}>
-            <span className={`flex h-8 w-14 items-center justify-center rounded-full transition-all duration-300 ease-[cubic-bezier(.34,1.4,.64,1)] group-active:scale-90 ${moreOpen || moreActive ? 'scale-100 bg-gold-400/15' : 'scale-95'}`}><Menu size={21} /></span>
+          <button className={`group flex flex-1 flex-col items-center justify-center gap-1 transition-colors ${moreOpen || moreActive ? 'tab-active text-gold-300' : 'text-ink-400'}`} onClick={() => setMoreOpen(!moreOpen)} aria-expanded={moreOpen}>
+            <span className={`tab-icon flex h-8 w-14 items-center justify-center rounded-full group-active:scale-90 ${moreOpen || moreActive ? 'bg-gold-400/15' : ''}`}><Menu size={21} /></span>
             <span className="text-[10.5px] font-medium">More</span>
           </button>
         </div>
       </nav>
 
       {moreOpen && (
-        <div className="animate-fade fixed inset-0 z-50 bg-black/55 backdrop-blur-[3px] md:hidden" onClick={() => setMoreOpen(false)}>
-          <div className="animate-sheet absolute inset-x-0 bottom-0 max-h-[85dvh] overflow-y-auto rounded-t-[28px] border-t border-white/10 bg-ink-850 px-4 pb-[calc(20px+var(--safe-bottom))] pt-3" onClick={(e) => e.stopPropagation()}>
+        <div ref={moreRef} data-sheet-overlay className="animate-fade fixed inset-0 z-50 bg-black/55 backdrop-blur-[3px] md:hidden" onClick={() => setMoreOpen(false)}>
+          <div data-sheet-panel className="animate-sheet absolute inset-x-0 bottom-0 max-h-[85dvh] overflow-y-auto rounded-t-[28px] border-t border-white/10 bg-ink-850 px-4 pb-[calc(20px+var(--safe-bottom))] pt-3" onClick={(e) => e.stopPropagation()}>
             <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-ink-600" />
             {SECTIONS.map((sec) => {
               const items = sec.items.filter((n) => !MOBILE_TABS.includes(n));

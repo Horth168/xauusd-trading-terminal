@@ -10,6 +10,7 @@ import { providerLabel } from '../market/providers/labels';
 import { fmtDateTime } from '../lib/time';
 import { num } from '../lib/format';
 import { useSettings } from '../store/settings';
+import { SignalTradeActions, sourceFromSignal } from '../components/PositionCalculator';
 import type { AnalysisReport } from '../ai/types';
 
 export default function SignalDetailPage() {
@@ -43,7 +44,7 @@ export default function SignalDetailPage() {
         <div className="mt-4 grid gap-4 lg:grid-cols-[1.5fr_1fr]">
           <div className="min-w-0"><SignalChart bars={s.candles ?? []} overlay={overlay} markTime={s.barTime} height={360} /></div>
           <div className="min-w-0 space-y-4">
-            <div className="rounded-2xl border border-gold-500/30 bg-gold-500/[0.06] p-3 md:p-4"><PlanCard plan={s.plan} digits={s.market.digits} /></div>
+            <div className="rounded-2xl border border-gold-500/30 bg-gold-500/[0.06] p-3 md:p-4"><PlanCard plan={s.plan} digits={s.market.digits} /><SignalTradeActions source={sourceFromSignal(s)} className="mt-3 border-t border-white/5 pt-3" /></div>
             <ScoreBars score={s.score} />
             <div className="grid grid-cols-2 gap-2 text-xs [&>div]:min-w-0 [&>div]:break-words [&>div]:leading-snug">
               <div className="rounded-xl bg-white/[0.03] p-2.5"><div className="text-ink-400">Price at signal</div><div className="font-mono text-ink-100">bid {num(s.market.bid)} / ask {num(s.market.ask)}</div></div>

@@ -19,7 +19,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const delay = Math.min(30, Math.max(0, Number(req.body?.delaySec) || 0));
   if (delay) await new Promise((r) => setTimeout(r, delay * 1000));
   try {
-    const r = await webpush.sendNotification(sub, JSON.stringify({ title: 'XAUUSD Analyst — test', body: 'Push notifications work on this device.', url: '/notifications', tag: 'test' }), { TTL: 600, urgency: 'high' });
+    const r = await webpush.sendNotification(sub, JSON.stringify({ title: 'AUREX — test', body: 'Push notifications work on this device.', url: '/notifications', tag: 'test' }), { TTL: 900, urgency: 'high' });
     res.status(200).json({ ok: true, status: r.statusCode });
   } catch (e: any) {
     res.status(502).json({ ok: false, status: e?.statusCode ?? null, message: String(e?.body || e?.message || e).slice(0, 300) });

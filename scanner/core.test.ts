@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { notifyEvent, scanOnce, type PushApi } from './core';
+import { evaluatePriceAlert, notifyEvent, scanOnce, type PushApi } from './core';
 import { syntheticM1 } from '../src/ai/testdata';
 import { aggregate } from '../src/market/aggregate';
 import { getTimeframe } from '../src/market/timeframes';
@@ -105,6 +105,38 @@ describe('cloud scanner (stateless scan pass)', () => {
     await notifyEvent(db, 'u3', push, cfg, e, 'https://app');
     await notifyEvent(db, 'u3', push, cfg, e, 'https://app');
     expect(pushes.length).toBe(1);
+  });
+
+  it('keeps signal notifications for 12 h while the phone is offline and timestamps them', async () => {
+    const { db } = fakeDb();
+    await db.collection('xau_users').doc('u5').collection('push_subscriptions').doc('d').set({ endpoint: 'https://push.example/1', keys: { p256dh: 'p', auth: 'a' } });
+    const sent: { ttl: unknown; body: string }[] = [];
+    const spy: PushApi = { sendNotification: async (_s, payload, opts) => { sent.push({ ttl: opts.TTL, body: JSON.parse(payload).body }); return { statusCode: 201 }; } };
+    const t = Date.UTC(2026, 10, 27, 18, 55) / 1000; // 01:55 in Phnom Penh
+    const signal: any = { id: 'sig9', side: 'BUY', status: 'CONFIRMED', outcome: 'PENDING_ENTRY', strategy: 'smc', strategyName: 'SMC', entryTf: 'M5', createdAt: t, updatedAt: t, expiresAt: t + 1800, score: { total: 90 }, plan: { entryLow: 1, entryHigh: 2, entryRef: 2, sl: 0.5, tp1: 4, tp2: 5, rr1: 2, rr2: 3 }, market: { digits: 2 } };
+    const cfg = mergeConfig({ timezone: 'Asia/Phnom_Penh', notify: { ...mergeConfig(null).notify, timeframes: [], quietStart: null, quietEnd: null } });
+    await notifyEvent(db, 'u5', spy, cfg, { type: 'confirmed', signal, key: 'sig9:confirmed' }, 'https://app');
+    expect(sent).toHaveLength(1);
+    expect(sent[0].ttl).toBe(12 * 3600);
+    expect(sent[0].body.split('\n')[0]).toBe('Confirmed 28 Nov, 01:55 · entry valid until 02:25');
+  });
+
+  it('price alerts fire once on a real crossing (wicks included), never while price just stays beyond the level', () => {
+    const bar = (time: number, o: number, h: number, l: number, c: number) => ({ time, open: o, high: h, low: l, close: c });
+    const above = { id: 'a', kind: 'price', active: true, once: false, price: 100, condition: 'above' as const };
+    // crosses up inside bar 2 (wick to 101, closes 99.5) → hit on that bar
+    const r1 = evaluatePriceAlert(above, [bar(0, 98, 99, 97, 98.5), bar(300, 98.5, 101, 98, 99.5)], 0);
+    expect(r1.hit).toMatchObject({ barTime: 300, direction: 'up' });
+    // already above at the last check and stays above → no repeat
+    const r2 = evaluatePriceAlert({ ...above, cloudSide: 'above' }, [bar(600, 101, 103, 100.5, 102), bar(900, 102, 104, 101, 103)], 0);
+    expect(r2.hit).toBeNull();
+    expect(r2.side).toBe('above');
+    // a "below" alert ignores an upward cross
+    expect(evaluatePriceAlert({ ...above, condition: 'below' }, [bar(0, 98, 101, 97.5, 100.5)], 0).hit).toBeNull();
+    // "cross" fires on a downward cross
+    expect(evaluatePriceAlert({ ...above, condition: 'cross', cloudSide: 'above' }, [bar(0, 101, 101.5, 99.8, 100.2)], 0).hit).toMatchObject({ direction: 'down' });
+    // bars before the check window are ignored
+    expect(evaluatePriceAlert(above, [bar(0, 98, 101, 97, 100.5)], 300).hit).toBeNull();
   });
 
   it('does nothing but report when the market is closed', async () => {

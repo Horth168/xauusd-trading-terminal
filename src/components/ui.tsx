@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, ChevronDown, X } from 'lucide-react';
+import { CalendarDays, Check, ChevronDown, Clock3, X } from 'lucide-react';
 
 /* ------------------------------------------------------------------------------------------------
  * AUREX UI primitives. Mobile-first: ≥44px touch targets, bottom sheets on phones, popovers on desktop,
@@ -47,9 +47,31 @@ function useSheetDrag(onClose: () => void) {
   return { ref, handle: { onPointerDown, onPointerMove, onPointerUp, onPointerCancel: onPointerUp } };
 }
 
+/**
+ * Smooth close for portals that are removed by their parent: on unmount, a static copy of the sheet is left in place
+ * for ~300 ms and animated out (slide down on phones, fade/scale on desktop) — like a native iOS sheet.
+ */
+export function useExitGhost(ref: React.RefObject<HTMLElement>, active: boolean) {
+  useLayoutEffect(() => {
+    if (!active) return;
+    const el = ref.current;
+    return () => {
+      if (!el || !el.isConnected || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      const ghost = el.cloneNode(true) as HTMLElement;
+      ghost.classList.add('sheet-exit');
+      ghost.setAttribute('aria-hidden', 'true');
+      ghost.style.pointerEvents = 'none';
+      document.body.appendChild(ghost);
+      setTimeout(() => ghost.remove(), 320);
+    };
+  }, [active, ref]);
+}
+
 export function Modal({ open, onClose, title, children, wide, footer }: { open: boolean; onClose: () => void; title: ReactNode; children: ReactNode; wide?: boolean; footer?: ReactNode }) {
   useScrollLock(open);
   const { ref, handle } = useSheetDrag(onClose);
+  const overlay = useRef<HTMLDivElement>(null);
+  useExitGhost(overlay, open);
   useEffect(() => {
     if (!open) return;
     const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
@@ -58,8 +80,8 @@ export function Modal({ open, onClose, title, children, wide, footer }: { open: 
   }, [open, onClose]);
   if (!open) return null;
   return createPortal(
-    <div className="animate-fade fixed inset-0 z-[70] flex items-end justify-center bg-black/55 backdrop-blur-[3px] sm:items-center sm:p-6" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div ref={ref} role="dialog" aria-modal="true"
+    <div ref={overlay} data-sheet-overlay className="animate-fade fixed inset-0 z-[70] flex items-end justify-center bg-black/55 backdrop-blur-[3px] sm:items-center sm:p-6" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div ref={ref} role="dialog" aria-modal="true" data-sheet-panel
         className={`animate-sheet flex max-h-[calc(100dvh-var(--safe-top)-12px)] w-full flex-col rounded-t-[28px] border border-white/10 bg-ink-850 shadow-pop sm:max-h-[88dvh] sm:rounded-2xl ${wide ? 'sm:max-w-4xl' : 'sm:max-w-lg'}`}>
         <div className="flex cursor-grab touch-none justify-center pb-1 pt-2.5 sm:hidden" {...handle}><span className="h-1.5 w-10 rounded-full bg-ink-500/70" /></div>
         <div className="flex items-center justify-between gap-3 px-5 pb-3 pt-1.5 sm:border-b sm:border-white/5 sm:pt-4">
@@ -187,12 +209,14 @@ export function Select<T extends string | number>({ value, onChange, options, la
   const [active, setActive] = useState(0);
   const [pos, setPos] = useState<{ left: number; top: number; width: number; maxH: number; up: boolean } | null>(null);
   const btn = useRef<HTMLButtonElement>(null);
-  const list = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement | null>(null);
   const typed = useRef({ s: '', t: 0 });
   const listId = useId();
   const current = options.find((o) => o.value === value);
   const enabled = useMemo(() => options.map((o, i) => (o.disabled ? -1 : i)).filter((i) => i >= 0), [options]);
   useScrollLock(open && phone);
+  const sheetRef = useRef<HTMLDivElement>(null);
+  useExitGhost(sheetRef, open);
 
   const place = useCallback(() => {
     const r = btn.current?.getBoundingClientRect();
@@ -281,8 +305,8 @@ export function Select<T extends string | number>({ value, onChange, options, la
       </button>
       {open && createPortal(
         phone ? (
-          <div className="animate-fade fixed inset-0 z-[80] flex items-end bg-black/55 backdrop-blur-[3px]" onKeyDown={onKey}>
-            <div ref={list} className="animate-sheet flex max-h-[72dvh] w-full flex-col rounded-t-[28px] border-t border-white/10 bg-ink-850 shadow-pop">
+          <div ref={sheetRef} data-sheet-overlay className="animate-fade fixed inset-0 z-[80] flex items-end bg-black/55 backdrop-blur-[3px]" onKeyDown={onKey}>
+            <div ref={list} data-sheet-panel className="animate-sheet flex max-h-[72dvh] w-full flex-col rounded-t-[28px] border-t border-white/10 bg-ink-850 shadow-pop">
               <div className="flex justify-center pb-1 pt-2.5"><span className="h-1.5 w-10 rounded-full bg-ink-500/70" /></div>
               <div className="flex items-center justify-between px-5 pb-2">
                 <span className="text-[15px] font-semibold text-ink-100">{title ?? label ?? 'Choose'}</span>
@@ -292,7 +316,7 @@ export function Select<T extends string | number>({ value, onChange, options, la
             </div>
           </div>
         ) : pos && (
-          <div ref={list} onKeyDown={onKey}
+          <div ref={(el) => { list.current = el; (sheetRef as React.MutableRefObject<HTMLDivElement | null>).current = el; }} onKeyDown={onKey} data-popover
             className="animate-pop fixed z-[80] overflow-y-auto overscroll-contain rounded-2xl border border-white/10 bg-ink-800/95 shadow-pop backdrop-blur-xl"
             style={{ left: pos.left, width: pos.width, maxHeight: pos.maxH, ...(pos.up ? { bottom: window.innerHeight - pos.top } : { top: pos.top }) }}>
             {rows}
@@ -327,6 +351,60 @@ export function PageSkeleton() {
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-24 rounded-2xl" />)}</div>
       <Skeleton className="h-64 rounded-2xl" />
       <div className="grid gap-3 md:grid-cols-2"><Skeleton className="h-40 rounded-2xl" /><Skeleton className="h-40 rounded-2xl" /></div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ date / time / choices ------------------------ */
+
+const pad2 = (n: number) => String(n).padStart(2, '0');
+
+/**
+ * Date and time fields: a clean, fixed-width display ("28 Nov 2026", "04:49") with the native picker invisibly on top,
+ * so iPhone shows its own wheel/calendar but never its long, overflowing labels ("4:49 in the morning").
+ */
+export function DateField({ value, onChange, label, min, max, className = '' }: { value: string; onChange: (v: string) => void; label?: string; min?: string; max?: string; className?: string }) {
+  const shown = /^\d{4}-\d{2}-\d{2}$/.test(value)
+    ? new Date(`${value}T12:00:00Z`).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' })
+    : 'Pick a date';
+  return (
+    <div className={`input relative flex items-center gap-2.5 focus-within:!border-gold-400/70 focus-within:ring-4 focus-within:ring-gold-400/10 ${className}`}>
+      <CalendarDays size={16} className="shrink-0 text-ink-400" />
+      <span className={`min-w-0 flex-1 truncate ${value ? 'text-ink-100' : 'text-ink-400'}`}>{shown}</span>
+      <input type="date" aria-label={label ?? 'Date'} value={value} min={min} max={max} onChange={(e) => onChange(e.target.value)}
+        className="absolute inset-0 h-full w-full cursor-pointer opacity-0 [color-scheme:dark]" />
+    </div>
+  );
+}
+
+export function TimeField({ value, onChange, label, placeholder = '--:--', className = '' }: { value: string; onChange: (v: string) => void; label?: string; placeholder?: string; className?: string }) {
+  const ok = /^\d{2}:\d{2}/.test(value);
+  const shown = ok ? `${pad2(Number(value.slice(0, 2)))}:${value.slice(3, 5)}` : placeholder;
+  return (
+    <div className={`input relative flex items-center gap-2.5 focus-within:!border-gold-400/70 focus-within:ring-4 focus-within:ring-gold-400/10 ${className}`}>
+      <Clock3 size={16} className="shrink-0 text-ink-400" />
+      <span className={`num min-w-0 flex-1 ${ok ? 'text-ink-100' : 'text-ink-400'}`}>{shown}</span>
+      {ok && <span className="text-[11px] text-ink-500">24h</span>}
+      <input type="time" aria-label={label ?? 'Time'} value={value} onChange={(e) => onChange(e.target.value)}
+        className="absolute inset-0 h-full w-full cursor-pointer opacity-0 [color-scheme:dark]" />
+    </div>
+  );
+}
+
+/** Tappable choice tiles (single choice) — like a segmented control that wraps onto several rows. */
+export function ChoiceChips<T extends string>({ value, options, onChange, cols = 3 }: { value: T | null | undefined; options: { value: T; label: string; icon?: ReactNode }[]; onChange: (v: T) => void; cols?: 2 | 3 | 4 }) {
+  const grid = cols === 2 ? 'grid-cols-2' : cols === 4 ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-2 sm:grid-cols-3';
+  return (
+    <div role="radiogroup" className={`grid gap-2 ${grid}`}>
+      {options.map((o) => {
+        const on = o.value === value;
+        return (
+          <button key={o.value} type="button" role="radio" aria-checked={on} onClick={() => onChange(o.value)}
+            className={`flex min-h-[46px] items-center justify-center gap-2 rounded-2xl border px-3 text-[13px] font-semibold transition-[transform,background-color,border-color,color,box-shadow] duration-300 ease-[cubic-bezier(.175,.885,.32,1.275)] active:scale-[0.94] ${on ? 'border-gold-400/50 bg-[linear-gradient(160deg,rgb(var(--gold-400)/0.20),rgb(var(--gold-400)/0.06))] text-gold-200 shadow-[0_8px_20px_-12px_rgb(var(--gold-400)/0.7)]' : 'border-white/[0.07] bg-ink-900/70 text-ink-300 hover:border-white/15 hover:text-ink-100'}`}>
+            {o.icon}<span className="min-w-0 break-words leading-tight">{o.label}</span>
+          </button>
+        );
+      })}
     </div>
   );
 }

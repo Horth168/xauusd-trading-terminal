@@ -13,6 +13,7 @@ import { providerLabel } from '../market/providers/labels';
 import { fmtDateTime } from '../lib/time';
 import { num } from '../lib/format';
 import { useSettings } from '../store/settings';
+import { SignalTradeActions, sourceFromReport } from '../components/PositionCalculator';
 import type { Bar } from '../market/types';
 import type { AnalysisReport, MtfRow } from '../ai/types';
 
@@ -170,6 +171,7 @@ export default function AiAnalystPage() {
                   <div className={`rounded-2xl border p-3 md:p-4 ${r.decision !== 'WAIT' ? 'border-gold-500/30 bg-gold-500/[0.06]' : 'border-white/5 bg-white/[0.02]'}`}>
                     {r.decision === 'WAIT' && <p className="mb-1 text-xs text-gold-300">Plan for the forming setup: NOT confirmed, do not act on it.</p>}
                     <PlanCard plan={r.plan} digits={r.market.digits} />
+                    {(() => { const src = sourceFromReport(r); return src && <SignalTradeActions key={r.id} source={src} className="mt-3 border-t border-white/5 pt-3" />; })()}
                   </div>
                 ) : <p className="rounded-2xl border border-white/5 bg-white/[0.02] p-4 text-sm leading-relaxed text-ink-400">No trade plan: no strategy has its core conditions in place. WAIT is the default.</p>}
                 <ScoreBars score={r.score} min={r.minScore} />

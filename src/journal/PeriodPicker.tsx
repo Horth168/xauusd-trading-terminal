@@ -1,4 +1,4 @@
-import { Segmented } from '../components/ui';
+import { DateField, Segmented } from '../components/ui';
 import { fromLocalInput, toLocalInput } from '../lib/time';
 import { PERIODS, type Period } from './stats';
 
@@ -16,11 +16,11 @@ export function PeriodPicker({ value, onChange, custom, onCustom, tz, periods }:
       <div className="min-w-0 max-w-full"><Segmented value={value} onChange={onChange} options={opts} /></div>
       {value === 'custom' && (
         <div className="animate-in flex w-full items-center gap-2 text-xs sm:w-auto">
-          <input type="date" aria-label="From date" className="input h-10 min-w-0 flex-1 sm:w-40" value={toLocalInput(custom.from, tz).slice(0, 10)}
-            onChange={(e) => e.target.value && onCustom({ ...custom, from: fromLocalInput(`${e.target.value}T00:00`, tz) })} />
+          <DateField label="From date" className="min-w-0 flex-1 sm:w-44 sm:flex-none" value={toLocalInput(custom.from, tz).slice(0, 10)}
+            onChange={(v) => v && onCustom({ ...custom, from: fromLocalInput(`${v}T00:00`, tz) })} />
           <span className="shrink-0 text-ink-400" aria-hidden>→</span>
-          <input type="date" aria-label="To date" className="input h-10 min-w-0 flex-1 sm:w-40" value={toLocalInput(custom.to - 1, tz).slice(0, 10)}
-            onChange={(e) => e.target.value && onCustom({ ...custom, to: fromLocalInput(`${e.target.value}T00:00`, tz) + 86400 })} />
+          <DateField label="To date" className="min-w-0 flex-1 sm:w-44 sm:flex-none" value={toLocalInput(custom.to - 1, tz).slice(0, 10)}
+            onChange={(v) => v && onCustom({ ...custom, to: fromLocalInput(`${v}T00:00`, tz) + 86400 })} />
         </div>
       )}
     </div>

@@ -20,7 +20,7 @@ export interface JournalTrade extends BaseDoc {
   notes?: string;
   emotion?: Emotion;
   result?: 'win' | 'loss' | 'breakeven';
-  source?: 'manual' | 'mt5' | 'csv';
+  source?: 'manual' | 'mt5' | 'csv' | 'screenshot';
   mt5PositionId?: number;
   // ---- optional fields added with the journal upgrade (older records simply lack them) ----
   contractSize?: number; // units per lot used for the P&L calculation (XAUUSD: 100 oz)

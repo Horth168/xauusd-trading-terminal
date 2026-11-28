@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Bell, BellOff, Check, CheckCircle2, Copy, Send, Server, Smartphone, Trash2, XCircle } from 'lucide-react';
-import { Button, PageHeader, SwitchRow } from '../components/ui';
+import { Button, PageHeader, SwitchRow, TimeField } from '../components/ui';
 import { currentSubscription, disablePush, enablePush, isIOS, isStandalone, pushSupport, testPushDirect, testPushViaScanner } from '../lib/push';
 import { useAiConfigLoaded, useAiData } from '../ai/client';
 import { removeDoc, useAuth, useCollection, type BaseDoc } from '../lib/db';
@@ -17,10 +17,21 @@ function Toggle({ on, onChange, label, sub }: { on: boolean; onChange: (v: boole
 }
 
 /** A registered push device; removing it needs a second tap to confirm. */
+/** "iPhone · iOS 18.7 · Home Screen app" instead of a raw user-agent string. */
+function deviceLabel(raw: string, endpoint: string): string {
+  const ios = /OS (\d+)[._](\d+)/.exec(raw);
+  const android = /Android (\d+(?:\.\d+)?)/.exec(raw);
+  const kind = /iPad/.test(raw) ? 'iPad' : /iPhone/.test(raw) ? 'iPhone' : /Android/.test(raw) ? 'Android phone' : /Mac OS X|Macintosh/.test(raw) ? 'Mac' : /Windows/.test(raw) ? 'Windows PC' : 'Device';
+  const os = ios && /iPhone|iPad/.test(raw) ? `iOS ${ios[1]}.${ios[2]}` : android ? `Android ${android[1]}` : '';
+  const app = /iPhone|iPad/.test(raw) ? 'Home Screen app' : /Edg\//.test(raw) ? 'Edge' : /Chrome\//.test(raw) ? 'Chrome' : /Firefox\//.test(raw) ? 'Firefox' : /Safari\//.test(raw) ? 'Safari' : '';
+  void endpoint;
+  return [kind, os, app].filter(Boolean).join(' · ') || 'Device';
+}
+
 function DeviceRow({ d }: { d: DeviceDoc }) {
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
-  const name = d.device ?? d.endpoint.slice(0, 40);
+  const name = deviceLabel(d.device ?? '', d.endpoint);
   useEffect(() => { if (!confirm) return; const t = setTimeout(() => setConfirm(false), 4000); return () => clearTimeout(t); }, [confirm]);
   const remove = async () => { setBusy(true); try { await removeDoc('push_subscriptions', d.id); } catch { setBusy(false); setConfirm(false); } };
   return (
@@ -63,7 +74,16 @@ export default function NotificationsPage() {
   useEffect(() => { currentSubscription().then((s) => setSubscribed(!!s)).catch(() => setSubscribed(false)); }, []);
   const act = async (key: string, fn: () => Promise<unknown>, ok: string) => {
     setBusy(key); setMsg(null);
-    try { await fn(); setMsg({ ok: true, text: ok }); } catch (e: any) { setMsg({ ok: false, text: String(e.message ?? e) }); } finally { setBusy(''); }
+    // iPhone cuts network requests when you leave the app; for the "app closed" test that is expected, not an error.
+    let leftApp = false;
+    const onHide = () => { if (document.visibilityState === 'hidden') leftApp = true; };
+    document.addEventListener('visibilitychange', onHide);
+    if (key === 'test10') setMsg({ ok: true, text: 'Close or lock the app now — the test arrives in about 15 seconds.' });
+    try { await fn(); setMsg({ ok: true, text: ok }); }
+    catch (e: any) {
+      const cut = leftApp && /load failed|failed to fetch|network|aborted/i.test(String(e?.message ?? e));
+      setMsg(cut ? { ok: true, text: 'You left the app while the test was being sent (that is expected). If the notification appeared, push works on this device.' } : { ok: false, text: String(e.message ?? e) });
+    } finally { setBusy(''); document.removeEventListener('visibilitychange', onHide); }
   };
   const setN = (patch: Partial<typeof n>) => save({ notify: { ...n, ...patch } });
   const toggleTf = (tf: AnalysisTf) => setN({ timeframes: n.timeframes.includes(tf) ? n.timeframes.filter((x) => x !== tf) : [...n.timeframes, tf] });
@@ -90,8 +110,8 @@ export default function NotificationsPage() {
             ? <Button variant="gold" className="h-11 px-5" disabled={!sup.ok || (!!busy && busy !== 'enable')} loading={busy === 'enable'} onClick={() => act('enable', async () => { await enablePush(); setSubscribed(true); }, 'Notifications enabled on this device.')}>{busy !== 'enable' && <Bell size={16} />} {busy === 'enable' ? 'Enabling…' : 'Enable notifications'}</Button>
             : <Button className="h-11" disabled={!!busy && busy !== 'disable'} loading={busy === 'disable'} onClick={() => act('disable', async () => { await disablePush(); setSubscribed(false); }, 'Notifications disabled on this device.')}>{busy !== 'disable' && <BellOff size={16} />} Disable on this device</Button>}
           {subscribed && <Button className="h-11" disabled={!!busy && busy !== 'test'} loading={busy === 'test'} onClick={() => act('test', () => testPushDirect(), 'Test sent — it should appear within a few seconds.')}>{busy !== 'test' && <Send size={16} />} Send test</Button>}
-          {subscribed && <Button className="h-11" disabled={!!busy && busy !== 'test10'} loading={busy === 'test10'} onClick={() => act('test10', () => testPushDirect(15), 'Close the app now — a test arrives in about 15 seconds.')}>{busy !== 'test10' && <Smartphone size={16} />} Test with app closed (15 s)</Button>}
-          {subscribed && <Button className="h-11" disabled={(!!busy && busy !== 'scan') || !scannerOnline} loading={busy === 'scan'} title={scannerOnline ? '' : 'Scanner is offline'} onClick={() => act('scan', testPushViaScanner, 'Requested — the scanner will send it within seconds.')}>{busy !== 'scan' && <Server size={16} />} Test via scanner</Button>}
+          {subscribed && <Button className="h-11" disabled={!!busy && busy !== 'test10'} loading={busy === 'test10'} onClick={() => act('test10', () => testPushDirect(15), 'Test sent. If you closed the app, it should already be on your lock screen.')}>{busy !== 'test10' && <Smartphone size={16} />} Test with app closed (15 s)</Button>}
+          {subscribed && <Button className="h-11" disabled={(!!busy && busy !== 'scan') || !scannerOnline} loading={busy === 'scan'} title={scannerOnline ? '' : 'Scanner is offline'} onClick={() => act('scan', testPushViaScanner, scanner?.mode === 'cloud' ? 'Requested — the cloud scanner sends it on its next run (within 5 minutes).' : 'Requested — the scanner will send it within seconds.')}>{busy !== 'scan' && <Server size={16} />} Test via scanner</Button>}
         </div>
         {msg && <p className={`animate-in mt-3 flex items-start gap-2 rounded-xl px-3 py-2 text-sm ${msg.ok ? 'bg-up/10 text-up' : 'bg-down/10 text-down'}`}>{msg.ok ? <CheckCircle2 size={16} className="mt-0.5 shrink-0" /> : <XCircle size={16} className="mt-0.5 shrink-0" />}<span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">{msg.text}</span></p>}
       </section>
@@ -115,8 +135,8 @@ export default function NotificationsPage() {
             <button aria-pressed={n.strategies === 'all'} onClick={() => setN({ strategies: 'all' })} className={`chip h-10 border border-white/5 px-3.5 hover:bg-white/[0.05] active:scale-95 md:h-9 ${n.strategies === 'all' ? 'on' : ''}`}>All</button>
             {BUILTIN_AI_STRATEGIES.map((s) => { const sel = n.strategies !== 'all' && n.strategies.includes(s.id); return <button key={s.id} onClick={() => setN({ strategies: sel ? (n.strategies as string[]).filter((x) => x !== s.id) : [...(n.strategies === 'all' ? [] : n.strategies), s.id] })} aria-pressed={sel} className={`chip h-auto min-h-[40px] border border-white/5 px-3.5 py-1.5 text-left leading-snug hover:bg-white/[0.05] active:scale-95 md:min-h-[36px] ${sel ? 'on' : ''}`}>{s.name}</button>; })}
           </div></div>
-          <label className="block"><span className="label">Quiet hours from ({tz})</span><input type="time" className="input" value={n.quietStart ?? ''} onChange={(e) => setN({ quietStart: e.target.value || null })} /></label>
-          <label className="block"><span className="label">Quiet hours until</span><input type="time" className="input" value={n.quietEnd ?? ''} onChange={(e) => setN({ quietEnd: e.target.value || null })} /></label>
+          <div><span className="label">Quiet from</span><TimeField label="Quiet hours from" placeholder="Off" value={n.quietStart ?? ''} onChange={(v) => setN({ quietStart: v || null })} /></div>
+          <div><span className="label">Quiet until</span><TimeField label="Quiet hours until" placeholder="Off" value={n.quietEnd ?? ''} onChange={(v) => setN({ quietEnd: v || null })} /></div>
         </div>
         <p className="mt-4 text-[11px] leading-relaxed text-ink-400">Each signal event is announced once (sent events are remembered). Nothing is sent from stale or closed-market data, or for expired/invalidated signals. In-app and browser notifications use the toggles above; BUY/SELL/TP/SL toggles also sync to the background scanner for Web Push.</p>
       </section>

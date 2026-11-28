@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { ImagePlus, Loader2, Trash2, X } from 'lucide-react';
-import { Button, Checkbox, Field, Modal, Select } from '../components/ui';
+import { Button, Checkbox, DateField, Field, Modal, Select, TimeField } from '../components/ui';
 import { saveDoc, uploadImage, useCollection, removeDoc } from '../lib/db';
 import { useSettings } from '../store/settings';
 import { dayKey, fromLocalInput, toLocalInput } from '../lib/time';
@@ -24,7 +24,7 @@ function initDraft(trade: Partial<JournalTrade>, tz: string, defaultContract: nu
   const isNew = !trade.id;
   const now = Math.floor(Date.now() / 1000);
   const t: Partial<JournalTrade> = isNew
-    ? { instrument: 'XAUUSD', side: 'buy', lots: 0.1, emotion: 'neutral', source: 'manual', ...trade }
+    ? { instrument: 'XAUUSD', side: 'buy', lots: 0.1, source: 'manual', ...trade }
     : { ...trade };
   // Contract size: stored value, else settings default (legacy non-gold symbols were calculated with 1 unit/lot)
   if (t.contractSize == null) t.contractSize = isNew || (t.instrument ?? 'XAUUSD').toUpperCase().startsWith('XAU') ? defaultContract : 1;
@@ -109,15 +109,15 @@ export function TradeForm({ trade, onClose }: { trade: Partial<JournalTrade> | n
         <Button variant="gold" onClick={save} loading={saving} disabled={!!uploading || deleting}>{saving ? 'Saving…' : 'Save trade'}</Button>
       </>}>
       <Section title="Trade">
-        <Field label={`Trade date (${tz})`} className="col-span-2"><input type="date" className="input h-10" value={t.dateKey} onChange={(e) => p({ dateKey: e.target.value })} /></Field>
-        <Field label="Entry time"><input type="time" className="input h-10" value={t.entryHm} onChange={(e) => p({ entryHm: e.target.value })} /></Field>
-        <Field label="Exit time" hint={rollsOver ? 'closes next day' : undefined}><input type="time" className="input h-10" value={t.exitHm} onChange={(e) => p({ exitHm: e.target.value })} /></Field>
-        <Field label="Instrument"><input className="input h-10" value={t.instrument ?? ''} onChange={(e) => p({ instrument: e.target.value.toUpperCase() })} /></Field>
+        <Field label="Trade date" hint={tz.replace('_', ' ')} className="col-span-2"><DateField label="Trade date" value={t.dateKey} onChange={(v) => p({ dateKey: v })} /></Field>
+        <Field label="Entry time"><TimeField label="Entry time" value={t.entryHm} onChange={(v) => p({ entryHm: v })} /></Field>
+        <Field label="Exit time" hint={rollsOver ? 'closes the next day' : undefined}><TimeField label="Exit time" value={t.exitHm} onChange={(v) => p({ exitHm: v })} /></Field>
+        <Field label="Instrument"><input className="input" value={t.instrument ?? ''} onChange={(e) => p({ instrument: e.target.value.toUpperCase() })} /></Field>
         <div>
           <span className="label">Direction</span>
-          <div className="flex gap-1 rounded-xl border border-white/[0.06] bg-ink-900/80 p-1" role="radiogroup" aria-label="Direction">
-            <button type="button" role="radio" aria-checked={t.side === 'buy'} className={`h-10 flex-1 rounded-lg text-sm font-semibold transition-[background-color,color,transform] duration-200 active:scale-95 md:h-8 ${t.side === 'buy' ? 'bg-up text-obsidian shadow-[0_6px_16px_-8px_rgb(var(--up)/0.8)]' : 'text-ink-300 hover:bg-white/[0.05]'}`} onClick={() => p({ side: 'buy' })}>BUY</button>
-            <button type="button" role="radio" aria-checked={t.side === 'sell'} className={`h-10 flex-1 rounded-lg text-sm font-semibold transition-[background-color,color,transform] duration-200 active:scale-95 md:h-8 ${t.side === 'sell' ? 'bg-down text-white shadow-[0_6px_16px_-8px_rgb(var(--down)/0.8)]' : 'text-ink-300 hover:bg-white/[0.05]'}`} onClick={() => p({ side: 'sell' })}>SELL</button>
+          <div className="flex min-h-[48px] gap-1 rounded-[14px] border border-white/[0.07] bg-ink-900/80 p-1 md:min-h-[42px]" role="radiogroup" aria-label="Direction">
+            <button type="button" role="radio" aria-checked={t.side === 'buy'} className={`flex-1 rounded-[10px] text-sm font-bold tracking-wide transition-[background-color,color,transform,box-shadow] duration-300 ease-[cubic-bezier(.175,.885,.32,1.275)] active:scale-95 ${t.side === 'buy' ? 'bg-up text-obsidian shadow-[0_6px_16px_-8px_rgb(var(--up)/0.8)]' : 'text-ink-300 hover:bg-white/[0.05]'}`} onClick={() => p({ side: 'buy' })}>BUY</button>
+            <button type="button" role="radio" aria-checked={t.side === 'sell'} className={`flex-1 rounded-[10px] text-sm font-bold tracking-wide transition-[background-color,color,transform,box-shadow] duration-300 ease-[cubic-bezier(.175,.885,.32,1.275)] active:scale-95 ${t.side === 'sell' ? 'bg-down text-white shadow-[0_6px_16px_-8px_rgb(var(--down)/0.8)]' : 'text-ink-300 hover:bg-white/[0.05]'}`} onClick={() => p({ side: 'sell' })}>SELL</button>
           </div>
         </div>
         <Num label="Entry price" value={num(t.entry)} onChange={(v) => p({ entry: n(v) })} />
@@ -137,7 +137,7 @@ export function TradeForm({ trade, onClose }: { trade: Partial<JournalTrade> | n
           <Num label="Gross P&L" hint={r.calculated != null ? <>calculated {signedUsd(r.calculated)}</> : 'before costs'} value={num(t.pnl)} onChange={(v) => p({ pnl: n(v) })} />
         ) : (
           <Field label="Gross P&L" hint="(exit − entry) × lots × contract">
-            <div className={`input flex h-10 items-center font-mono ${pnlClass(r.calculated ?? 0)}`}>{r.calculated != null ? signedUsd(r.calculated) : '—'}</div>
+            <div className={`input flex items-center font-mono ${pnlClass(r.calculated ?? 0)}`}>{r.calculated != null ? signedUsd(r.calculated) : '—'}</div>
           </Field>
         )}
         <Num label="Commission" hint="charge = positive" value={num(t.commission)} onChange={(v) => p({ commission: n(v) })} />
@@ -145,16 +145,16 @@ export function TradeForm({ trade, onClose }: { trade: Partial<JournalTrade> | n
         <Num label="Other fees" value={num(t.otherFees)} onChange={(v) => p({ otherFees: n(v) })} />
         {t.pnlOverride ? (
           <Field label="Net P&L" hint="sets gross = net + costs">
-            <input type="number" inputMode="decimal" step="any" className="input h-10 font-mono" value={netText ?? (r.net ?? '')}
+            <input type="number" inputMode="decimal" step="any" className="input font-mono" value={netText ?? (r.net ?? '')}
               onChange={(e) => { setNetText(e.target.value); const x = n(e.target.value); if (x != null && Number.isFinite(x)) p({ pnl: grossFromNet(x, t) }); }}
               onBlur={() => setNetText(null)} />
           </Field>
         ) : (
           <Field label="Net P&L" hint="gross − commission − swap − fees">
-            <div className={`input flex h-10 items-center font-mono font-semibold ${pnlClass(r.net ?? 0)}`}>{r.net != null ? signedUsd(r.net) : '—'}</div>
+            <div className={`input flex items-center font-mono font-semibold ${pnlClass(r.net ?? 0)}`}>{r.net != null ? signedUsd(r.net) : '—'}</div>
           </Field>
         )}
-        <Field label="Total costs"><div className="input flex h-10 items-center font-mono text-ink-300">{signedUsd(round2(r.fees))}</div></Field>
+        <Field label="Total costs"><div className="input flex items-center font-mono text-ink-300">{signedUsd(round2(r.fees))}</div></Field>
         <Field label="Trade result">
           <Select<'' | NonNullable<JournalTrade['result']>> label="Trade result" value={t.result ?? ''} onChange={(v) => p({ result: v || undefined })}
             options={[{ value: '', label: 'Auto', hint: 'from net P&L' }, { value: 'win', label: 'Win' }, { value: 'loss', label: 'Loss' }, { value: 'breakeven', label: 'Break-even' }]} />
@@ -163,15 +163,12 @@ export function TradeForm({ trade, onClose }: { trade: Partial<JournalTrade> | n
 
       <Section title="Context">
         <Field label="Strategy" className="col-span-2">
-          <input className="input h-10" list="strategy-list" value={t.strategy ?? ''} onChange={(e) => p({ strategy: e.target.value })} placeholder="e.g. London breakout" />
+          <input className="input" list="strategy-list" value={t.strategy ?? ''} onChange={(e) => p({ strategy: e.target.value })} placeholder="e.g. London breakout" />
           <datalist id="strategy-list">{strategies.items.map((s) => <option key={s.id} value={s.name} />)}</datalist>
         </Field>
-        <Field label="Timeframe">
-          <input className="input h-10" list="tf-list" value={t.timeframe ?? ''} onChange={(e) => p({ timeframe: e.target.value.toUpperCase() })} placeholder="M15" />
-          <datalist id="tf-list">{TIMEFRAMES.map((x) => <option key={x} value={x} />)}</datalist>
-        </Field>
-        <Field label="Emotional state">
-          <Select<Emotion> label="Emotional state" value={t.emotion ?? 'neutral'} onChange={(v) => p({ emotion: v })} options={EMOTIONS.map((x) => ({ value: x.id, label: x.label }))} />
+        <Field label="Timeframe" className="col-span-2 md:col-span-1">
+          <Select<string> label="Timeframe" title="Timeframe" value={t.timeframe ?? ''} onChange={(v) => p({ timeframe: v || undefined })} placeholder="Choose"
+            options={[{ value: '', label: 'Not set' }, ...TIMEFRAMES.map((x) => ({ value: x, label: x }))]} />
         </Field>
         <div className="col-span-2 md:col-span-4">
           <span className="label">Mistakes</span>
@@ -180,7 +177,7 @@ export function TradeForm({ trade, onClose }: { trade: Partial<JournalTrade> | n
               <button key={m} type="button" aria-pressed={mistakes.includes(m)} onClick={() => toggleMistake(m)} className={`min-h-[40px] rounded-full border px-3.5 text-xs transition-[background-color,border-color,color,transform] duration-200 active:scale-95 md:min-h-[34px] ${mistakes.includes(m) ? 'border-down/50 bg-down/15 text-down' : 'border-white/10 text-ink-300 hover:border-white/20 hover:bg-white/[0.04]'}`}>{m}</button>
             ))}
           </div>
-          <input className="input h-10" value={t.mistakes ?? ''} onChange={(e) => p({ mistakes: e.target.value })} placeholder="Comma-separated, or pick above" />
+          <input className="input" value={t.mistakes ?? ''} onChange={(e) => p({ mistakes: e.target.value })} placeholder="Comma-separated, or pick above" />
         </div>
         <Field label="Lessons learned" className="col-span-2"><textarea className="input min-h-[72px]" value={t.lessons ?? ''} onChange={(e) => p({ lessons: e.target.value })} placeholder="What will you do differently next time?" /></Field>
         <Field label="Notes" className="col-span-2"><textarea className="input min-h-[72px]" value={t.notes ?? ''} onChange={(e) => p({ notes: e.target.value })} placeholder="Why did you take it? What went well?" /></Field>
@@ -202,9 +199,9 @@ export function TradeForm({ trade, onClose }: { trade: Partial<JournalTrade> | n
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="mb-5 last:mb-0">
-      <h3 className="eyebrow mb-2">{title}</h3>
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">{children}</div>
+    <section className="mb-6 rounded-2xl border border-white/[0.05] bg-white/[0.015] p-3.5 last:mb-0 md:p-4">
+      <h3 className="eyebrow mb-3 text-gold-400">{title}</h3>
+      <div className="grid grid-cols-2 gap-x-3 gap-y-4 md:grid-cols-4">{children}</div>
     </section>
   );
 }
@@ -212,7 +209,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 function Num({ label, value, onChange, hint }: { label: string; value: number | string; onChange: (v: string) => void; hint?: ReactNode }) {
   return (
     <Field label={label} hint={hint}>
-      <input type="number" inputMode="decimal" step="any" className="input h-10 font-mono" value={value} onChange={(e) => onChange(e.target.value)} />
+      <input type="number" inputMode="decimal" step="any" className="input font-mono" value={value} onChange={(e) => onChange(e.target.value)} />
     </Field>
   );
 }
