@@ -173,20 +173,35 @@ export function parseReport(html: string): ParsedReport {
         if (t) trades.push(t);
       }
     }
-    // ---- Deals: balance operations (deposits, withdrawals, cashback)
+    // ---- Deals: balance operations (deposits, withdrawals, cashback) + how each position was closed
     const dStart = sectionIndex(rows, 'deals');
     const dEnd = sectionIndex(rows, 'open positions', dStart + 1);
     const dh = dStart >= 0 ? findHeader(rows, dStart, ['time', 'deal', 'type', 'profit'], dEnd > 0 ? dEnd : Infinity) : null;
     if (dh) {
       const ti = col(dh.cols, ['time']), di = col(dh.cols, ['deal']), ty = col(dh.cols, ['type']), pi = col(dh.cols, ['profit']), ci = col(dh.cols, ['comment']);
+      const dir = col(dh.cols, ['direction']), si = col(dh.cols, ['symbol']), vi = col(dh.cols, ['volume']), pr = col(dh.cols, ['price']);
+      const exits = new Map<string, ('tp' | 'sl' | 'so' | 'manual')[]>();
       for (let i = dh.idx + 1; i < (dEnd > 0 ? dEnd : rows.length); i++) {
         const cells = rows[i].filter((x) => !x.hidden).map((x) => x.t);
+        if (dir >= 0 && /^(out|out by|in\/out)$/i.test(cells[dir] ?? '') && wall(cells[ti])) {
+          const tag = /^\[(tp|sl|so)\b/i.exec(ci >= 0 ? cells[ci] ?? '' : '')?.[1]?.toLowerCase() as 'tp' | 'sl' | 'so' | undefined;
+          const key = `${wall(cells[ti])}|${cells[si]}|${num(cells[pr])}`;
+          exits.set(key, [...(exits.get(key) ?? []), tag ?? 'manual']);
+          continue;
+        }
         const type = (cells[ty] ?? '').toLowerCase();
         if (!['balance', 'credit', 'bonus'].includes(type) || !wall(cells[ti])) continue;
         const amount = num(cells[pi]);
         if (amount == null || amount === 0) continue;
         const comment = ci >= 0 ? cells[ci] ?? '' : '';
         cashflows.push({ kind: type === 'credit' ? 'credit' : classifyCash(amount, comment), amount: Math.abs(amount), wallTime: wall(cells[ti])!, dealId: cells[di] || null, comment });
+      }
+      // Link each closed position to its closing deal (same close time, symbol and price). Several positions closed in
+      // the same instant at the same price share the reasons in order (e.g. one SL hitting two positions).
+      for (const t of trades) {
+        const key = `${t.closeTime}|${t.symbol}|${t.closePrice}`;
+        const list = exits.get(key);
+        if (list?.length) t.exitReason = list.shift();
       }
     }
     // ---- Open positions are counted (not imported: they have no close yet)

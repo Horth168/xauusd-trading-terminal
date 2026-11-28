@@ -22,6 +22,8 @@ export interface JournalTrade extends BaseDoc {
   result?: 'win' | 'loss' | 'breakeven';
   source?: 'manual' | 'mt5' | 'csv' | 'screenshot';
   mt5PositionId?: number;
+  /** how the trade closed, from the broker's closing deal (MT5 report: [tp]/[sl]/[so]); see journal/exits.ts */
+  exitReason?: 'tp' | 'sl' | 'so' | 'manual';
   // ---- optional fields added with the journal upgrade (older records simply lack them) ----
   contractSize?: number; // units per lot used for the P&L calculation (XAUUSD: 100 oz)
   commission?: number; // cost, positive = charge

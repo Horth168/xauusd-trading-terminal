@@ -22,6 +22,9 @@ const MT5 = `<html><body><table>
 <tr><td>2026.11.05 00:35:06</td><td>5002</td><td></td><td>balance</td><td></td><td></td><td></td><td></td><td></td><td>0.00</td><td>0.00</td><td>0.00</td><td>-1 100.00</td><td>70.00</td><td>W-ALLINT-USD-INT-2</td></tr>
 <tr><td>2026.11.06 06:25:51</td><td>5003</td><td></td><td>balance</td><td></td><td></td><td></td><td></td><td></td><td>0.00</td><td>0.00</td><td>0.00</td><td>1.08</td><td>71.08</td><td>EXD-CASHBACK-3</td></tr>
 <tr><td>2026.11.05 14:44:38</td><td>6001</td><td>XAUUSDm</td><td>buy</td><td>in</td><td>0.02</td><td>4098.615</td><td>9001</td><td></td><td>0.00</td><td>0.00</td><td>0.00</td><td>0.00</td><td>70.00</td><td></td></tr>
+<tr><td>2026.11.05 15:06:40</td><td>6002</td><td>XAUUSDm</td><td>sell</td><td>out</td><td>0.02</td><td>4108.212</td><td>9002</td><td></td><td>0.00</td><td>0.00</td><td>0.00</td><td>19.19</td><td>89.19</td><td>[tp 4108.212]</td></tr>
+<tr><td>2026.11.06 10:30:00</td><td>6003</td><td>XAUUSDm</td><td>buy</td><td>out</td><td>0.10</td><td>4110.00</td><td>9003</td><td></td><td>-0.70</td><td>0.00</td><td>-1.20</td><td>-100.00</td><td>-12.71</td><td>[sl 4110.00]</td></tr>
+<tr><td>2026.11.07 13:00:00</td><td>6004</td><td>BTCUSDm</td><td>sell</td><td>out</td><td>0.01</td><td>91 000.00</td><td>9004</td><td></td><td>0.00</td><td>0.00</td><td>0.00</td><td>10.00</td><td>-2.71</td><td></td></tr>
 <tr><th colspan="14"><div><b>Open Positions</b></div></th></tr>
 <tr><td>Time</td><td>Position</td><td>Symbol</td><td>Type</td><td>Volume</td><td>Price</td><td>S / L</td><td>T / P</td><td>Market Price</td><td>Swap</td><td>Profit</td><td>Comment</td></tr>
 <tr><td>2026.11.27 13:16:11</td><td>1004</td><td>XAUUSDm</td><td>buy</td><td>0.02</td><td>3658.049</td><td></td><td></td><td>3660.000</td><td>0.00</td><td>3.90</td><td></td></tr>
@@ -123,5 +126,16 @@ describe('helpers', () => {
     expect(classifyCash(50, 'D-KHBANKGT-USD-1')).toBe('deposit');
     expect(classifyCash(-20, 'W-ALLINT-USD-1')).toBe('withdrawal');
     expect(classifyCash(0.52, 'EXD-CASHBACK-4')).toBe('cashback');
+  });
+});
+
+describe('exit reasons (TP / SL)', () => {
+  const r = parseReport(MT5);
+  it('reads [tp] / [sl] tags from the closing deals; untagged closes are manual', () => {
+    expect(r.trades.map((t) => t.exitReason)).toEqual(['tp', 'sl', 'manual']);
+  });
+  it('carries the reason through drafts into the journal trade', () => {
+    const ds = makeDrafts(r.trades, { brokerTz: 'UTC', contractSize: 100, existing: [] });
+    expect(draftToTrade(ds[0], 100).exitReason).toBe('tp');
   });
 });

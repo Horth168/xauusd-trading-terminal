@@ -10,6 +10,7 @@ import { ANALYTICS_PERIODS, NO_STRATEGY, SESSION_HOURS, fmtDuration, performance
 import { PeriodPicker, defaultCustomRange } from '../journal/PeriodPicker';
 import { TradeForm } from '../journal/TradeForm';
 import { fmtDate } from '../lib/time';
+import { monthlyExits, type MonthExits } from '../journal/exits';
 import { num, pct, pnlClass, signedUsd, usd } from '../lib/format';
 
 type BarsBy = 'day' | 'week' | 'month';
@@ -34,6 +35,7 @@ export default function AnalyticsPage() {
     : groupPnl(inPeriod, tz, barsBy).map((g) => ({ ...g, pnl: Math.round(g.pnl * 100) / 100 })), [inPeriod, tz, barsBy]);
   const curve = useMemo(() => downsample(perf.curve.map((c) => ({ label: fmtDate(c.time, tz), equity: Math.round(c.cum * 100) / 100 })), 800), [perf.curve, tz]);
   const hist = useMemo(() => pnlHistogram(inPeriod.map(netOf)).map((b) => ({ label: b.label, count: b.count, sign: b.from >= 0 ? 1 : -1 })), [inPeriod]);
+  const months = useMemo(() => monthlyExits(trades.items, tz).slice(-12).reverse(), [trades.items, tz]);
   const toBars = (g: Group[]) => g.map((x) => ({ label: x.key, pnl: x.pnl }));
 
   const periodLabel = period === 'custom' ? 'custom range' : undefined;
@@ -104,6 +106,13 @@ export default function AnalyticsPage() {
               <PnlBars data={toBars(perf.sessions)} height={200} />
               <GroupTable groups={perf.sessions} label="Session" />
             </ChartCard>
+            {months.some((m) => m.tp || m.sl) && (
+              <div className="lg:col-span-2">
+                <ChartCard title="TP vs SL hits by month" note="All trades, by close month. Change is vs the month before. Trades closed by hand are not counted as TP or SL.">
+                  <MonthlyExitTable months={months} />
+                </ChartCard>
+              </div>
+            )}
           </div>
         </>
       )}
@@ -121,6 +130,45 @@ function ChartCard({ title, note, right, children }: { title: string; note?: str
       </div>
       {note && <p className="-mt-1 mb-2 break-words text-[11px] leading-relaxed text-ink-400">{note}</p>}
       {children}
+    </div>
+  );
+}
+
+const monthName = (m: string) => new Date(`${m}-15T00:00:00Z`).toLocaleString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' });
+
+function Chg({ d, goodWhenUp, suffix = '' }: { d: number | null; goodWhenUp: boolean; suffix?: string }) {
+  if (d == null) return null;
+  const r = Math.round(d);
+  if (!r) return <span className="ml-1 text-[10px] text-ink-500">=</span>;
+  return <span className={`ml-1 text-[10px] font-semibold ${(goodWhenUp ? r > 0 : r < 0) ? 'text-up' : 'text-down'}`}>{r > 0 ? '▲' : '▼'}{Math.abs(r)}{suffix}</span>;
+}
+
+function MonthlyExitTable({ months }: { months: MonthExits[] }) {
+  return (
+    <div className="-mx-1 overflow-x-auto overscroll-x-contain px-1">
+      <table className="table-x text-xs">
+        <thead><tr><th>Month</th><th className="text-right">Trades</th><th className="text-right text-up">TP hit</th><th className="text-right text-down">SL hit</th><th className="text-right">By hand</th><th className="min-w-[110px]">TP rate</th></tr></thead>
+        <tbody>
+          {months.map((m) => {
+            const hit = m.tp + m.sl;
+            return (
+              <tr key={m.month}>
+                <td className="whitespace-nowrap">{monthName(m.month)}</td>
+                <td className="num text-right">{m.total}</td>
+                <td className="num whitespace-nowrap text-right font-semibold text-up">{m.tp}<Chg d={m.dTp} goodWhenUp /></td>
+                <td className="num whitespace-nowrap text-right font-semibold text-down">{m.sl}<Chg d={m.dSl} goodWhenUp={false} /></td>
+                <td className="num text-right text-ink-400">{m.other + m.so}</td>
+                <td>
+                  {hit ? <div className="flex items-center gap-2">
+                    <div className="flex h-1.5 w-16 shrink-0 overflow-hidden rounded-full bg-down"><div className="h-full bg-up" style={{ width: `${m.tpRate}%` }} /></div>
+                    <span className="num whitespace-nowrap">{pct(m.tpRate ?? 0, 0)}<Chg d={m.dTpRate} goodWhenUp suffix="pt" /></span>
+                  </div> : <span className="text-ink-500">—</span>}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
     </div>
   );
 }

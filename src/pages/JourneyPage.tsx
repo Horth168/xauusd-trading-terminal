@@ -10,6 +10,7 @@ import { TradeForm, EMOTIONS } from '../journal/TradeForm';
 import { exportCsv, importCsvDetailed } from '../journal/importers';
 import { ScreenshotImport } from '../journal/ScreenshotImport';
 import { realizedR } from '../journal/calc';
+import { exitReasonOf, exitStats, previousRange, type ExitStats } from '../journal/exits';
 import { PeriodPicker, defaultCustomRange } from '../journal/PeriodPicker';
 import { fmtDate, fmtDateTime } from '../lib/time';
 import { downloadText, num, pct, pnlClass, signedUsd, usd } from '../lib/format';
@@ -34,15 +35,20 @@ export default function JourneyPage() {
 
   const [from, to] = periodRange(period, tz, Date.now() / 1000, custom);
   const inPeriod = useMemo(() => trades.items.filter((t) => t.date >= from && t.date < to), [trades.items, from, to]);
-  const filtered = useMemo(() => {
+  const applyFilters = useMemo(() => (list: JournalTrade[]) => {
     const needle = q.trim().toLowerCase();
-    return inPeriod
+    return list
       .filter((t) => !stratFilter || (t.strategy ?? '') === stratFilter)
       .filter((t) => !sideFilter || t.side === sideFilter)
       .filter((t) => !resultFilter || resultOf(t) === resultFilter)
       .filter((t) => !needle || `${t.instrument} ${t.strategy ?? ''} ${t.notes ?? ''} ${t.mistakes ?? ''} ${t.lessons ?? ''} ${t.timeframe ?? ''} ${t.side}`.toLowerCase().includes(needle))
       .sort((a, b) => b.date - a.date);
-  }, [inPeriod, q, stratFilter, sideFilter, resultFilter]);
+  }, [q, stratFilter, sideFilter, resultFilter]);
+  const filtered = useMemo(() => applyFilters(inPeriod), [applyFilters, inPeriod]);
+  const prev = previousRange(period, from, to, tz);
+  const [pFrom, pTo] = prev?.range ?? [0, 0];
+  const exits = useMemo(() => exitStats(filtered), [filtered]);
+  const prevExits = useMemo(() => prev ? exitStats(applyFilters(trades.items.filter((t) => t.date >= pFrom && t.date < pTo))) : null, [applyFilters, trades.items, pFrom, pTo, !!prev]);
   const s = useMemo(() => summarize(filtered, tz), [filtered, tz]);
   const account = useMemo(() => accountOverview(trades.items, flows.items, tz), [trades.items, flows.items, tz]);
   const strategies = useMemo(() => [...new Set(trades.items.map((t) => t.strategy).filter(Boolean))].sort() as string[], [trades.items]);
@@ -87,6 +93,7 @@ export default function JourneyPage() {
         <Stat label="Avg win / loss" value={<span><span className="text-up">{usd(s.avgProfit)}</span> <span className="text-ink-500">/</span> <span className="text-down">{usd(-s.avgLoss)}</span></span>} />
         <Stat label="Trading costs" value={usd(s.tradingCosts)} sub="commission, swap, fees" />
       </div>
+      <ExitCompare cur={exits} prev={prevExits} prevLabel={prev?.label ?? ''} />
       {activeFilters > 0 && <p className="mt-2 text-[11px] text-ink-400">Stats reflect the active filters.</p>}
 
       <div className="mt-4 grid gap-4 lg:grid-cols-3">
@@ -162,7 +169,7 @@ export default function JourneyPage() {
                         <td>{EMOTIONS.find((e) => e.id === t.emotion)?.label}</td>
                         <td className="whitespace-nowrap">
                           {(t.screenshots?.length || t.screenshotsBefore?.length || t.screenshotsAfter?.length) ? <ImageIcon size={13} className="inline text-ink-400" /> : null}
-                          <SourceBadge t={t} />
+                          <SourceBadge t={t} /><ExitBadge t={t} />
                         </td>
                       </tr>
                     );
@@ -191,7 +198,7 @@ function TradeCard({ t, tz, onClick }: { t: JournalTrade; tz: string; onClick: (
       <span className="min-w-0 flex-1">
         <span className="flex min-w-0 items-start gap-1 text-sm font-medium leading-snug text-ink-100">
           <span className="min-w-0 break-words">{t.instrument} · {t.lots} lot{t.strategy ? ` · ${t.strategy}` : ''}</span>
-          {shots > 0 && <ImageIcon size={12} className="mt-1 shrink-0 text-ink-400" />}<SourceBadge t={t} />
+          {shots > 0 && <ImageIcon size={12} className="mt-1 shrink-0 text-ink-400" />}<SourceBadge t={t} /><ExitBadge t={t} />
         </span>
         <span className="block break-words text-xs leading-snug text-ink-400">{fmtDateTime(t.date, tz)} · {num(t.entry)} → {num(t.exit)}{t.timeframe ? ` · ${t.timeframe}` : ''}</span>
         {t.mistakes && <span className="mt-0.5 line-clamp-2 break-words text-[11px] leading-snug text-down/80">{t.mistakes}</span>}
@@ -209,6 +216,62 @@ function SourceBadge({ t }: { t: JournalTrade }) {
   if (t.source === 'csv') return <span className="ml-1 shrink-0 rounded bg-ink-700 px-1 text-[9px] text-ink-300">CSV</span>;
   if (t.source === 'screenshot') return <span className="ml-1 shrink-0 rounded bg-gold-400/15 px-1 text-[9px] text-gold-300">SHOT</span>;
   return null;
+}
+
+/** Green TP / red SL next to the source badge; nothing for trades closed by hand. */
+function ExitBadge({ t }: { t: JournalTrade }) {
+  const r = exitReasonOf(t);
+  if (r === 'tp') return <span className="ml-1 mt-px shrink-0 rounded bg-up/15 px-1 text-[9px] font-bold leading-[15px] text-up ring-1 ring-inset ring-up/30" title="Closed by take-profit">TP</span>;
+  if (r === 'sl') return <span className="ml-1 mt-px shrink-0 rounded bg-down/15 px-1 text-[9px] font-bold leading-[15px] text-down ring-1 ring-inset ring-down/30" title="Closed by stop-loss">SL</span>;
+  return null;
+}
+
+/** TP vs SL hits in this view, compared with the period before (e.g. this month vs last month). */
+function ExitCompare({ cur, prev, prevLabel }: { cur: ExitStats; prev: ExitStats | null; prevLabel: string }) {
+  if (!cur.tp && !cur.sl && !prev?.tp && !prev?.sl) return null;
+  const hit = cur.tp + cur.sl;
+  const tpW = hit ? (cur.tp / hit) * 100 : 0;
+  return (
+    <div className="card mt-3 p-4 md:p-5">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <h3 className="text-sm font-semibold text-ink-100">Take-profit vs stop-loss hits</h3>
+        <span className="text-[11px] text-ink-400">{cur.other + cur.so} closed by hand{cur.so ? ` (incl. ${cur.so} stop-out)` : ''}</span>
+      </div>
+      <div className="mt-3 grid grid-cols-2 gap-3">
+        <ExitTile label="TP hit" n={cur.tp} prev={prev?.tp} prevLabel={prevLabel} tone="up" goodWhenUp />
+        <ExitTile label="SL hit" n={cur.sl} prev={prev?.sl} prevLabel={prevLabel} tone="down" goodWhenUp={false} />
+      </div>
+      {hit > 0 && (
+        <div className="mt-3">
+          <div className="flex h-2 overflow-hidden rounded-full bg-ink-800">
+            <div className="h-full bg-up transition-[width] duration-500" style={{ width: `${tpW}%` }} />
+            <div className="h-full flex-1 bg-down" />
+          </div>
+          <p className="mt-1.5 text-[11.5px] text-ink-400">
+            TP rate <b className="num text-ink-200">{pct(cur.tpRate ?? 0, 0)}</b> of trades that hit a level
+            {prev?.tpRate != null && cur.tpRate != null && <> · {prevLabel} <span className="num">{pct(prev.tpRate, 0)}</span> <Delta d={cur.tpRate - prev.tpRate} goodWhenUp suffix=" pts" /></>}
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ExitTile({ label, n, prev, prevLabel, tone, goodWhenUp }: { label: string; n: number; prev?: number; prevLabel: string; tone: 'up' | 'down'; goodWhenUp: boolean }) {
+  return (
+    <div className={`rounded-2xl border p-3 ${tone === 'up' ? 'border-up/25 bg-up/[0.06]' : 'border-down/25 bg-down/[0.06]'}`}>
+      <div className={`text-[11px] font-semibold uppercase tracking-wide ${tone === 'up' ? 'text-up' : 'text-down'}`}>{label}</div>
+      <div className={`num mt-1 text-2xl font-semibold leading-none ${tone === 'up' ? 'text-up' : 'text-down'}`}>{n}</div>
+      {prev != null && <div className="mt-1.5 text-[11.5px] leading-snug text-ink-400">{prevLabel}: <span className="num text-ink-300">{prev}</span> <Delta d={n - prev} goodWhenUp={goodWhenUp} /></div>}
+    </div>
+  );
+}
+
+function Delta({ d, goodWhenUp, suffix = '' }: { d: number; goodWhenUp: boolean; suffix?: string }) {
+  const r = Math.round(d);
+  if (!r) return <span className="text-ink-500">(same)</span>;
+  const good = goodWhenUp ? r > 0 : r < 0;
+  return <span className={`num font-semibold ${good ? 'text-up' : 'text-down'}`}>({r > 0 ? '+' : '−'}{Math.abs(r)}{suffix})</span>;
 }
 
 function QuickLink({ to, icon, title, sub }: { to: string; icon: ReactNode; title: string; sub: string }) {

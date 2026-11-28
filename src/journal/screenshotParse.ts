@@ -36,6 +36,8 @@ export interface ExtractedTrade {
   /** as shown by the broker (negative = charge, positive = credit) */
   swap: number | null;
   kind: 'closed_position' | 'open_position' | 'deal';
+  /** from an MT5 report's closing deal; screenshots leave it undefined */
+  exitReason?: 'tp' | 'sl' | 'so' | 'manual';
   uncertain: ExtractField[];
   rowText: string;
   imageIndexes: number[];
@@ -202,6 +204,7 @@ export interface ReviewDraft {
   contractSize?: number;
   /** journal source label; screenshot import by default */
   source?: JournalTrade['source'];
+  exitReason?: JournalTrade['exitReason'];
 }
 
 export function draftProblems(d: Pick<ReviewDraft, 'side' | 'lots' | 'entry' | 'exit' | 'closeTime' | 'kind' | 'profit' | 'useBrokerProfit'>, contractSize: number): string[] {
@@ -230,7 +233,7 @@ export function makeDrafts(rows: ExtractedTrade[], opts: { brokerTz: string; con
       openWall: r.openTime, closeWall: r.closeTime, openTimeText: r.openTimeText, closeTimeText: r.closeTimeText,
       openTime, closeTime, timesEdited: false,
       profit: r.profit, commission: r.commission, swap: r.swap, useBrokerProfit,
-      kind: r.kind, uncertain: r.uncertain, rowText: r.rowText, imageIndexes: r.imageIndexes,
+      kind: r.kind, uncertain: r.uncertain, rowText: r.rowText, imageIndexes: r.imageIndexes, exitReason: r.exitReason,
       duplicateOf: findExistingDuplicate({ openTime, closeTime, entry: r.openPrice, lots: r.lots, side: r.side, ticket: r.ticket }, opts.existing),
       selected: false,
     };
@@ -279,6 +282,7 @@ export function draftToTrade(d: ReviewDraft, contractSizeIn: number, screenshotU
     mt5PositionId: ticketNum,
     screenshotsAfter: screenshotUrls.length ? screenshotUrls : undefined,
     source: d.source ?? 'screenshot',
+    exitReason: d.exitReason,
   };
 }
 
