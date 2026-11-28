@@ -1,12 +1,28 @@
 rules_version = '2';
-// Shared project: trading screenshots under xau_users/{uid}/ are owner-only; other paths unchanged.
+// Shared Firebase project (v88-car-rental-contract) — Cloud Storage.
+// - AUREX files live ONLY under xau_users/{uid}/... (trade and broker screenshots) and are private to that
+//   signed-in user: images only, max 10 MB.
+// - Every other path keeps the car-rental app's previous behaviour (public read/write) so that app doesn't break.
+//   SECURITY NOTE: those paths are world-readable/writable — lock them down once the car-rental app uses
+//   Firebase Authentication.
 service firebase.storage {
   match /b/{bucket}/o {
+
+    // AUREX: owner-only.
     match /xau_users/{uid}/{allPaths=**} {
       allow read, delete: if request.auth != null && request.auth.uid == uid;
-      allow write: if request.auth != null && request.auth.uid == uid
+      allow create, update: if request.auth != null && request.auth.uid == uid
         && request.resource.size < 10 * 1024 * 1024
         && request.resource.contentType.matches('image/.*');
+    }
+
+    // Car-rental app: unchanged (public), but never the AUREX folder.
+    match /{folder}/{allPaths=**} {
+      allow read, write: if folder != 'xau_users';
+    }
+    // Files stored at the bucket root (no folder).
+    match /{file} {
+      allow read, write: if file != 'xau_users';
     }
   }
 }
