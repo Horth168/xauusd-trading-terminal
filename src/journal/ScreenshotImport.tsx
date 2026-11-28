@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { AlertTriangle, Camera, Copy, ImagePlus, RotateCcw, ScanText, Trash2, X } from 'lucide-react';
+import { AlertTriangle, Camera, CheckCircle2, Copy, FileSpreadsheet, ImagePlus, RotateCcw, ScanText, Trash2, X } from 'lucide-react';
 import { Button, Checkbox, Modal, Segmented, Select } from '../components/ui';
 import { dialog } from '../components/dialogs';
 import { cloudActive, idToken, saveDoc, uploadImage, useCollection } from '../lib/db';
@@ -7,7 +7,8 @@ import { useSettings } from '../store/settings';
 import { fmtDateTime, tzOffset } from '../lib/time';
 import { num, pnlClass, signedUsd } from '../lib/format';
 import { grossPnl } from './calc';
-import type { JournalTrade } from './stats';
+import { isCashMovement, type CashFlow, type JournalTrade } from './stats';
+import { contractSizeFor, decodeReport, normaliseSymbol, parseReport, reportNet, type ReportCashflow, type ReportSummary } from './mt5Report';
 import {
   BROKER_TIMEZONES, applyBrokerTz, brokerTimeToUnix, dedupeExtracted, draftNet, draftProblems, draftToTrade, draftTotals, findExistingDuplicate,
   makeDrafts, pnlCheck, type ExtractField, type ExtractResponse, type ExtractedCashflow, type ReviewDraft,
@@ -71,11 +72,52 @@ export function ScreenshotImport({ open, onClose, onUseCsv }: { open: boolean; o
   const [meta, setMeta] = useState<{ warnings: string[]; cashflows: ExtractedCashflow[]; model: string; timezoneVisible: string | null } | null>(null);
   const [attach, setAttach] = useState(true);
   const pickRef = useRef<HTMLInputElement>(null);
+  const reportRef = useRef<HTMLInputElement>(null);
+  const flows = useCollection<CashFlow>('cashflows');
+  /** free MT5/MT4 report import: platform totals (for verification) + deposits/withdrawals/cashback rows */
+  const [report, setReport] = useState<ReportState | null>(null);
+  const [loadingReport, setLoadingReport] = useState(false);
   const camRef = useRef<HTMLInputElement>(null);
 
   const reset = () => {
     shots.forEach((s) => URL.revokeObjectURL(s.url));
-    setShots([]); setShotOrder([]); setDrafts(null); setMeta(null); setErr(null);
+    setShots([]); setShotOrder([]); setDrafts(null); setMeta(null); setErr(null); setReport(null);
+  };
+
+  /** Reads an MT5 "Trade History Report" / MT4 statement (HTML) on this device: free and exact, no AI. */
+  const loadReport = async (file: File | undefined) => {
+    if (!file) return;
+    setLoadingReport(true); setErr(null);
+    try {
+      const parsed = parseReport(decodeReport(await file.arrayBuffer()));
+      if (!parsed.trades.length && !parsed.cashflows.length) {
+        setErr({ kind: 'fatal', message: parsed.warnings[0] ?? 'No trades found in that file. Export it from MT5: History, right-click, Report, HTML.' });
+        return;
+      }
+      // normalise broker symbols (XAUUSDm → XAUUSD) before drafting, which upper-cases them
+      const rows = parsed.trades.map((t) => ({ ...t, symbol: normaliseSymbol(t.symbol) }));
+      const ds = makeDrafts(rows, { brokerTz, contractSize: contract, existing: trades.items }).map((d) => {
+        const n: ReviewDraft = { ...d, contractSize: contractSizeFor(d.symbol, contract), source: 'mt5', useBrokerProfit: d.profit != null };
+        n.selected = !n.duplicateOf && draftProblems(n, contract).length === 0;
+        return n;
+      });
+      const known = new Set(flows.items.filter(isCashMovement).flatMap((f) => [f.mt5DealId ? String(f.mt5DealId) : '', f.reference ?? '']).filter(Boolean));
+      const cash = parsed.cashflows.map((c, i) => {
+        const duplicate = (!!c.dealId && known.has(c.dealId)) || (!!c.comment && known.has(c.comment));
+        return { ...c, key: `c${i}`, duplicate, selected: !duplicate && c.kind !== 'credit' };
+      });
+      const warnings = [...parsed.warnings];
+      if (parsed.openPositions) warnings.push(`${parsed.openPositions} position${parsed.openPositions === 1 ? ' is' : 's are'} still open in the report: import them after they close.`);
+      if (parsed.summary.broker && !/exness/i.test(parsed.summary.broker)) warnings.push(`Broker: ${parsed.summary.broker}. Set its server time zone below before saving (many brokers use UTC+2 / UTC+3).`);
+      setDrafts(ds);
+      setMeta({ warnings, cashflows: [], model: 'report', timezoneVisible: null });
+      setReport({ summary: parsed.summary, fileName: file.name, reportNet: reportNet(parsed.trades), openPositions: parsed.openPositions, cash });
+    } catch (e: any) {
+      setErr({ kind: 'fatal', message: `Could not read that file (${e?.message ?? e}). Use the HTML report from MT5/MT4.` });
+    } finally {
+      setLoadingReport(false);
+      if (reportRef.current) reportRef.current.value = '';
+    }
   };
   useEffect(() => { if (open) setAttach(cloudActive()); }, [open]);
   useEffect(() => () => shots.forEach((s) => URL.revokeObjectURL(s.url)), []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -168,9 +210,11 @@ export function ScreenshotImport({ open, onClose, onUseCsv }: { open: boolean; o
     const chosen = drafts.filter((d) => d.selected);
     const bad = chosen.filter((d) => draftProblems(d, contract).length);
     if (bad.length) { await dialog.alert({ title: 'Some trades are incomplete', message: `${bad.length} selected trade${bad.length === 1 ? ' is' : 's are'} missing values (marked in red). Fill them in or untick them.` }); return; }
-    if (!chosen.length) return;
+    const cashChosen = report?.cash.filter((c) => c.selected) ?? [];
+    if (!chosen.length && !cashChosen.length) return;
     setSaving(true);
     let saved = 0;
+    let savedCash = 0;
     try {
       const urls = new Map<number, string>();
       if (attach) {
@@ -183,7 +227,21 @@ export function ScreenshotImport({ open, onClose, onUseCsv }: { open: boolean; o
         saved++;
         setDrafts((ds) => ds && ds.map((x) => (x.key === d.key ? { ...x, selected: false, duplicateOf: 'saved' } : x)));
       }
-      await dialog.alert({ title: `Saved ${saved} trade${saved === 1 ? '' : 's'}`, message: 'They are now in your journal (source: MT5 screenshot). You can edit them there.' });
+      for (const c of cashChosen) {
+        const date = brokerTimeToUnix(c.wallTime, brokerTz);
+        if (date == null) continue;
+        const dealNum = c.dealId && /^\d{1,15}$/.test(c.dealId) ? Number(c.dealId) : undefined;
+        await saveDoc<CashFlow>('cashflows', {
+          type: c.kind === 'withdrawal' ? 'withdrawal' : 'deposit', date, amount: c.amount, currency: 'USD', amountUsd: c.amount,
+          method: c.kind === 'cashback' ? 'Broker cashback' : 'Broker transfer', reference: c.comment || c.dealId || undefined,
+          notes: `Imported from ${report?.summary.broker ?? 'MT'} report`, source: 'mt5', mt5DealId: dealNum,
+        } as CashFlow);
+        savedCash++;
+      }
+      await dialog.alert({
+        title: `Saved ${saved} trade${saved === 1 ? '' : 's'}${savedCash ? ` and ${savedCash} cash entr${savedCash === 1 ? 'y' : 'ies'}` : ''}`,
+        message: report ? 'Trades are in your journal; deposits, withdrawals and cashback are on the Funds page (never counted as trading profit).' : 'They are now in your journal (source: MT5 screenshot). You can edit them there.',
+      });
       reset(); onClose();
     } catch (e: any) {
       await dialog.alert({ title: 'Saving stopped', message: `${saved} trade${saved === 1 ? '' : 's'} saved before an error: ${e?.message ?? e}. The rest are still ticked — retry to save them.` });
@@ -193,21 +251,34 @@ export function ScreenshotImport({ open, onClose, onUseCsv }: { open: boolean; o
   };
 
   const selectedCount = drafts?.filter((d) => d.selected).length ?? 0;
+  const cashSelected = report?.cash.filter((c) => c.selected).length ?? 0;
   const footer = drafts ? (
     <>
       <div className="mr-auto min-w-0 self-center text-xs text-ink-400">
         {totals.count} selected · net <span className={`num font-semibold ${pnlClass(totals.net)}`}>{signedUsd(totals.net)}</span> · <span className="text-up">{totals.wins}W</span> / <span className="text-down">{totals.losses}L</span>
       </div>
-      <Button variant="gold" className="h-11 md:h-9" loading={saving} disabled={!selectedCount} onClick={save}>
-        {saving ? 'Saving…' : `Save ${selectedCount} trade${selectedCount === 1 ? '' : 's'}`}
+      <Button variant="gold" className="h-11 md:h-9" loading={saving} disabled={!selectedCount && !cashSelected} onClick={save}>
+        {saving ? 'Saving…' : `Save ${selectedCount} trade${selectedCount === 1 ? '' : 's'}${cashSelected ? ` + ${cashSelected} cash` : ''}`}
       </Button>
     </>
   ) : undefined;
 
   return (
-    <Modal open={open} onClose={close} title="Import from broker screenshot" wide footer={footer}>
+    <Modal open={open} onClose={close} title={report ? 'Import MT5 report' : 'Import trades'} wide footer={footer}>
       {!drafts ? (
         <div className="space-y-4 text-sm">
+          <div className="card-gold p-4">
+            <div className="flex items-start gap-3">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gold-400/15 text-gold-300"><FileSpreadsheet size={19} /></span>
+              <div className="min-w-0 flex-1">
+                <h3 className="font-semibold text-ink-100">MT5 / MT4 report file <span className="ml-1 rounded-full bg-up/15 px-2 py-0.5 text-[11px] font-semibold text-up">Free · exact</span></h3>
+                <p className="mt-1 text-xs leading-relaxed text-ink-400">MT5 on PC: <b className="text-ink-200">History</b>, right-click, <b className="text-ink-200">Report → HTML</b>. A whole month in one file, read on this device with no AI and no cost.</p>
+              </div>
+            </div>
+            <input ref={reportRef} type="file" accept=".html,.htm,text/html" className="hidden" onChange={(e) => loadReport(e.target.files?.[0])} />
+            <Button variant="gold" className="mt-3 h-11 w-full md:h-9 md:w-auto" loading={loadingReport} disabled={trades.loading || flows.loading} onClick={() => reportRef.current?.click()}>{!loadingReport && <FileSpreadsheet size={14} />} Choose report file</Button>
+          </div>
+          <div className="flex items-center gap-3 text-[11px] uppercase tracking-[0.14em] text-ink-500"><span className="h-px flex-1 bg-white/10" />or read screenshots with AI<span className="h-px flex-1 bg-white/10" /></div>
           <p className="text-xs leading-relaxed text-ink-400">
             Add screenshots of MT5 <b className="text-ink-200">History → Positions</b> (or position detail screens). AUREX AI reads side, lots, prices, SL/TP, times, profit,
             commission and swap — you review every trade before anything is saved. Deposits and withdrawals are never turned into trades.
@@ -247,9 +318,13 @@ export function ScreenshotImport({ open, onClose, onUseCsv }: { open: boolean; o
           </Button>
         </div>
       ) : (
+        <>
+        {report && <ReportPanel report={report} drafts={drafts} contract={contract} tz={tz} brokerTz={brokerTz}
+          onToggleCash={(k, v) => setReport((r) => r && { ...r, cash: r.cash.map((c) => (c.key === k ? { ...c, selected: v } : c)) })} />}
         <Review drafts={drafts} meta={meta} shots={shotOrder} tz={tz} brokerTz={brokerTz} contract={contract} attach={attach}
           onAttach={setAttach} onTz={changeTz} onUpdate={update} onRemove={(k) => setDrafts(drafts.filter((d) => d.key !== k))}
-          onBack={() => { setDrafts(null); setMeta(null); }} />
+          onBack={() => { setDrafts(null); setMeta(null); setReport(null); }} />
+        </>
       )}
     </Modal>
   );
@@ -422,5 +497,49 @@ function TimeField({ label, sec, raw, tz, uncertain, missing, onChange }: { labe
       <input type="datetime-local" step={1} className={fieldCls(uncertain, missing)} value={sec != null ? toLocalSec(sec, tz) : ''} onChange={(e) => onChange(e.target.value)} />
       {raw && <span className="mt-1 block truncate text-[11px] text-ink-400">Shown: {raw}</span>}
     </label>
+  );
+}
+
+type ReportState = { summary: ReportSummary; fileName: string; reportNet: number; openPositions: number; cash: (ReportCashflow & { key: string; selected: boolean; duplicate: boolean })[] };
+
+/** Report verification + cash rows. The imported total must equal the platform's own "Total Net Profit". */
+function ReportPanel({ report, drafts, contract, tz, brokerTz, onToggleCash }: {
+  report: ReportState; drafts: ReviewDraft[]; contract: number; tz: string; brokerTz: string; onToggleCash: (key: string, v: boolean) => void;
+}) {
+  const all = draftTotals(drafts.map((d) => ({ ...d, selected: true })), contract);
+  const platform = report.summary.totalNetProfit;
+  const matches = platform != null && Math.abs(all.net - platform) < 0.005;
+  const dupes = drafts.filter((d) => d.duplicateOf).length;
+  const label = { deposit: 'Deposit', withdrawal: 'Withdrawal', cashback: 'Cashback', credit: 'Credit (not money)' } as const;
+  return (
+    <div className="mb-4 space-y-3">
+      <div className={`rounded-2xl border p-3.5 text-sm ${matches ? 'border-up/30 bg-up/[0.06]' : 'border-gold-400/30 bg-gold-400/[0.06]'}`}>
+        <div className="flex items-start gap-2.5">
+          {matches ? <CheckCircle2 size={18} className="mt-0.5 shrink-0 text-up" /> : <AlertTriangle size={18} className="mt-0.5 shrink-0 text-gold-300" />}
+          <div className="min-w-0 flex-1">
+            <p className="font-semibold text-ink-100">{drafts.length} closed trades · net <span className={`num ${pnlClass(all.net)}`}>{signedUsd(all.net)}</span></p>
+            <p className="mt-0.5 text-xs leading-relaxed text-ink-400">
+              {platform != null
+                ? <>MT{report.summary.format === 'mt5' ? 5 : 4} report total: <b className="num text-ink-200">{signedUsd(platform)}</b>, {matches ? 'matches exactly.' : 'does not match; check the warnings.'}</>
+                : 'The report has no printed total to compare with.'}
+              {dupes ? ` ${dupes} already in your journal (unticked).` : ''} {report.summary.broker ? `Broker: ${report.summary.broker}.` : ''}
+            </p>
+          </div>
+        </div>
+      </div>
+      {report.cash.length > 0 && (
+        <div className="rounded-2xl border border-white/[0.07] bg-ink-900/60 p-3.5">
+          <p className="text-sm font-semibold text-ink-100">Deposits, withdrawals &amp; cashback</p>
+          <p className="mb-2 text-xs text-ink-400">Saved to the Funds page, never counted as trading profit. Times converted from broker time ({brokerTz}) to {tz}.</p>
+          <div className="divide-y divide-white/[0.05]">
+            {report.cash.map((c) => (
+              <Checkbox key={c.key} checked={c.selected} disabled={c.duplicate} onChange={(v) => onToggleCash(c.key, v)}
+                label={<span className="flex flex-wrap items-baseline gap-x-2"><span className="font-medium">{label[c.kind]}</span><span className={`num ${c.kind === 'withdrawal' ? 'text-down' : 'text-up'}`}>{c.kind === 'withdrawal' ? '−' : '+'}{num(c.amount)}</span><span className="text-xs text-ink-400">{c.wallTime.slice(0, 16)}</span></span>}
+                hint={c.duplicate ? 'Already on your Funds page' : c.comment || undefined} />
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
   );
 }

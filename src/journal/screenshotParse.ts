@@ -198,6 +198,10 @@ export interface ReviewDraft {
   imageIndexes: number[];
   duplicateOf: string | null;
   selected: boolean;
+  /** per-trade units per lot (report import: gold 100, BTC 1 …); falls back to the import's default */
+  contractSize?: number;
+  /** journal source label; screenshot import by default */
+  source?: JournalTrade['source'];
 }
 
 export function draftProblems(d: Pick<ReviewDraft, 'side' | 'lots' | 'entry' | 'exit' | 'closeTime' | 'kind' | 'profit' | 'useBrokerProfit'>, contractSize: number): string[] {
@@ -208,7 +212,7 @@ export function draftProblems(d: Pick<ReviewDraft, 'side' | 'lots' | 'entry' | '
   if (d.entry == null) p.push('open price missing');
   if (d.exit == null) p.push('close price missing');
   if (d.closeTime == null) p.push('close time missing');
-  const gross = d.useBrokerProfit ? d.profit : grossPnl({ side: d.side ?? undefined, entry: d.entry, exit: d.exit, lots: d.lots, contractSize });
+  const gross = d.useBrokerProfit ? d.profit : grossPnl({ side: d.side ?? undefined, entry: d.entry, exit: d.exit, lots: d.lots, contractSize: (d as ReviewDraft).contractSize ?? contractSize });
   if (gross == null) p.push('profit missing');
   return p;
 }
@@ -248,7 +252,8 @@ export function applyBrokerTz(drafts: ReviewDraft[], brokerTz: string, existing:
 }
 
 /** Net P&L of a draft as it would be saved (null if not computable). */
-export function draftNet(d: ReviewDraft, contractSize: number): number | null {
+export function draftNet(d: ReviewDraft, contractSizeIn: number): number | null {
+  const contractSize = d.contractSize ?? contractSizeIn;
   const gross = d.useBrokerProfit ? d.profit : grossPnl({ side: d.side ?? undefined, entry: d.entry, exit: d.exit, lots: d.lots, contractSize });
   if (gross == null) return null;
   return round2(gross - tradeCosts(brokerCosts(d.commission, d.swap)));
@@ -257,7 +262,8 @@ export function draftNet(d: ReviewDraft, contractSize: number): number | null {
 export type NewTrade = Omit<JournalTrade, 'id'>;
 
 /** Maps a reviewed draft to a journal trade. Throws when required values are missing (callers check draftProblems first). */
-export function draftToTrade(d: ReviewDraft, contractSize: number, screenshotUrls: string[] = []): NewTrade {
+export function draftToTrade(d: ReviewDraft, contractSizeIn: number, screenshotUrls: string[] = []): NewTrade {
+  const contractSize = d.contractSize ?? contractSizeIn;
   const problems = draftProblems(d, contractSize);
   if (problems.length) throw new Error(problems.join(', '));
   const { commission, swap } = brokerCosts(d.commission, d.swap);
@@ -272,7 +278,7 @@ export function draftToTrade(d: ReviewDraft, contractSize: number, screenshotUrl
     contractSize, commission, swap, pnl, fees, pnlOverride,
     mt5PositionId: ticketNum,
     screenshotsAfter: screenshotUrls.length ? screenshotUrls : undefined,
-    source: 'screenshot',
+    source: d.source ?? 'screenshot',
   };
 }
 
